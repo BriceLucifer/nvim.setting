@@ -104,6 +104,10 @@ require("config.plugins").later(function()
     })
 end)
 
-require("flash").setup({})
+-- Flash：s 跳转、S 按结构选择（按键在 keymaps.lua）。
+-- 另外 / ? 搜索时每个匹配项旁也标上字母，按字母直接跳过去；嫌吵时搜索中按 Ctrl-s 临时关掉。
+require("flash").setup({
+    modes = { search = { enabled = true } },
+})
 
 return M

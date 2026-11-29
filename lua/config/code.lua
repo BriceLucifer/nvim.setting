@@ -81,7 +81,11 @@ local function setup_completion()
                 border = "rounded",
                 scrollbar = false,
                 -- 每行：类型图标、名字（及补充说明）、类型名。
-                draw = { columns = { { "kind_icon" }, { "label", "label_description", gap = 1 }, { "kind" } } },
+                -- 语言服务给的名字按 treesitter 上色，和代码里的颜色一致。
+                draw = {
+                    columns = { { "kind_icon" }, { "label", "label_description", gap = 1 }, { "kind" } },
+                    treesitter = { "lsp" },
+                },
             },
             documentation = { auto_show = true, auto_show_delay_ms = 200, window = { border = "rounded" } },
             ghost_text = { enabled = true }, -- 选中项以灰字预览在光标后。

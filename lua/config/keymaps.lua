@@ -171,11 +171,15 @@ end
 map("n", "]c", hunk("]c", "next"), { desc = "Git: next hunk (下一个修改块)" })
 map("n", "[c", hunk("[c", "prev"), { desc = "Git: previous hunk (上一个修改块)" })
 map("n", "<leader>gp", gs("preview_hunk"), { desc = "Preview hunk (预览修改块)" })
+-- 就地预览：删掉的旧代码直接插在原位置显示，不开小窗。
+map("n", "<leader>gi", gs("preview_hunk_inline"), { desc = "Preview hunk inline (就地预览修改块)" })
 map("n", "<leader>gs", gs("stage_hunk"), { desc = "Stage hunk (暂存修改块)" })
 map("n", "<leader>gr", gs("reset_hunk"), { desc = "Reset hunk (还原修改块)" })
 map("n", "<leader>gS", gs("stage_buffer"), { desc = "Stage buffer (暂存整个文件)" })
 map("n", "<leader>gB", gs("blame"), { desc = "Blame file (查看整个文件归属)" })
 map("n", "<leader>gb", gs("blame_line"), { desc = "Blame line (查看行归属)" })
+-- 光标所在行末尾用灰字显示作者、时间、提交说明，跟着光标走；再按一次关掉。
+map("n", "<leader>gt", gs("toggle_current_line_blame"), { desc = "Toggle line blame (开关行尾作者)" })
 map("n", "<leader>gd", gs("diffthis"), { desc = "Diff this (查看文件差异)" })
 -- 修改块当文本对象：dih 删掉、vih 选中、yih 复制光标所在的这一块修改。
 map({ "o", "x" }, "ih", gs("select_hunk"), { desc = "Git hunk (修改块)" })
@@ -185,6 +189,10 @@ local flash = require("flash")
 map({ "n", "x", "o" }, "s", flash.jump, { desc = "Flash jump (字符跳转)" })
 map({ "n", "o" }, "S", flash.treesitter, { desc = "Flash treesitter (语法结构选择)" })
 map("x", "R", flash.treesitter, { desc = "Flash treesitter (语法结构选择)" })
+-- / ? 搜索时匹配项旁的跳转字母：输入搜索词的过程中按 Ctrl-s 开关。
+map("c", "<C-s>", function()
+    flash.toggle()
+end, { desc = "Toggle Flash in search (开关搜索跳转字母)" })
 
 -- 折行的文件（markdown、typst…）里 j / k 按屏幕上看到的行走，不会一下跳过整段；
 -- 带数字（5j）时仍按真实行走，配合相对行号。不折行的文件里两者一样。
