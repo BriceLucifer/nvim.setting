@@ -210,7 +210,7 @@ nvim
 | `Ctrl-n` / `Ctrl-p` | 下一项 / 上一项，选中的文字直接填进去 |
 | `Ctrl-y` | 确认，并执行附带动作（自动加 import、展开参数等） |
 | `Ctrl-e` | 关掉菜单 |
-| `Ctrl-Space` | 手动触发；菜单开着时开关文档窗 |
+| `Ctrl-l` | 手动触发；选中一项后开关文档窗（Ctrl-Space 在 macOS 上被输入法切换占用） |
 | `Ctrl-b` / `Ctrl-f` | 滚动文档 |
 | `Tab` / `Shift-Tab` | 在代码片段的占位之间跳 |
 | `Ctrl-k` | 开关函数签名提示 |

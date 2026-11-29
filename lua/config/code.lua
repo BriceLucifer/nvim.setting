@@ -58,7 +58,7 @@ require("nvim-surround").setup({})
 --------------------------------------------------------------------------------
 -- 补全：blink.cmp。打字时自动弹出，默认不选中任何一项，不理它继续打字就不受影响。
 --   Ctrl-n / Ctrl-p 选择（选中的文字直接填进去）   Ctrl-y 确认   Ctrl-e 关闭
---   Ctrl-Space 手动触发 / 开关文档   Ctrl-b / Ctrl-f 滚动文档   Tab / Shift-Tab 在片段占位间跳
+--   Ctrl-l 手动触发 / 开关文档   Ctrl-b / Ctrl-f 滚动文档   Tab / Shift-Tab 在片段占位间跳
 --   Enter 只换行，不会确认补全。
 -- 来源：语言服务、路径、代码片段、当前文件里出现过的词。按 : 时的命令行补全也由它负责。
 --------------------------------------------------------------------------------
@@ -67,7 +67,13 @@ require("nvim-surround").setup({})
 local function setup_completion()
     local selection = { preselect = false, auto_insert = true }
     require("blink.cmp").setup({
-        keymap = { preset = "default" },
+        keymap = {
+            preset = "default",
+            -- macOS 把 Ctrl-Space 留给切换输入法，按键到不了 nvim；同样的动作挪到 Ctrl-l。
+            -- 文档要先选中一项才会出来（选中后会自动弹出），所以 Ctrl-l 平时用来弹菜单、开关挡路的文档。
+            ["<C-space>"] = false,
+            ["<C-l>"] = { "show", "show_documentation", "hide_documentation" },
+        },
         appearance = { nerd_font_variant = "mono" },
         completion = {
             list = { selection = selection },
