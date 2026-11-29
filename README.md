@@ -311,7 +311,7 @@ lua/config/
 | 想做什么 | 怎么做 |
 | --- | --- |
 | 改完配置让它生效 | `:restart` |
-| 更新插件 | 启动页按 `u`，或 `:lua vim.pack.update()`；确认后记得提交 `nvim-pack-lock.json` |
+| 更新插件 | 启动页按 `u`，或 `:lua vim.pack.update()`；确认后 `:restart`，再 `:TSUpdate` 重新编译语法解析器（nvim-treesitter 更新后查询文件会变，和旧解析器对不上会导致高亮报错），最后提交 `nvim-pack-lock.json`。blink.cmp 锁在 1.x、textobjects 跟 `main` 分支，这两条约束写在 `plugins.lua` 里，删掉 lock 文件重新生成也不会丢 |
 | 加一种语言的高亮 | 在 `code.lua` 的 `M.languages` 里加名字，然后 `:TSInstallDefaults` |
 | 加一种语言的 LSP | 在 `code.lua` 的 `servers` 表里加一项 |
 | 换启动页的那句话 / 菜单项 | `dashboard.lua` 里的 `quote` / `items` |
