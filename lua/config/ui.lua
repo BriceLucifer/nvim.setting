@@ -132,6 +132,25 @@ vim.cmd.colorscheme("catppuccin")
 --------------------------------------------------------------------------------
 local use_ui2 = true
 
+-- 命令行浮窗左上角的标题，按输入的内容变：从上往下匹配，第一条对上的生效，最后一条兜底。
+-- 写成完整的一张表（含 tiny-cmdline 自带的几条），不和它的默认表合并，顺序就是这里看到的。
+-- range 是命令前面可能带的范围，比如 % 、'<,'> 、10,20 。
+local range = "^[%d%s%%,.'<>$+-]*"
+local cmdline_titles = {
+    { type = ":", pattern = { "^%s*lua%s+", "^%s*lua%s*=", "^%s*=" }, title = " Lua " },
+    { type = ":", pattern = "^%s*!", title = " Shell " },
+    { type = ":", pattern = "^%s*he?l?p?%s+", title = " Help " },
+    { type = ":", pattern = range .. "s[/#|]", title = " Substitute " }, -- :s/旧/新/、:%s/…
+    { type = ":", pattern = { range .. "g!?[/#|]", range .. "v[/#|]" }, title = " Global " }, -- :g/模式/命令
+    { type = ":", pattern = range .. "norm%a*!?%s", title = " Normal " }, -- :normal 按键
+    { type = "/", title = " Search " },
+    { type = "?", title = " Search " },
+    { type = "=", title = " Expression " },
+    { type = "@", title = " Input " },
+    { type = ">", title = " Debug " },
+    { title = " CmdLine " },
+}
+
 if use_ui2 then
     require("vim._core.ui2").enable({
         msg = {
@@ -147,7 +166,7 @@ if use_ui2 then
         width = { value = "50%", min = 50, max = 90 },
         position = { x = "50%", y = "30%" },
         native_types = { "-" }, -- 确认对话框（保存？是/否/取消）留在底部，和它的问题文字待在一起。
-        title = { enabled = true, pos = "left" },
+        title = { enabled = true, pos = "left", formats = cmdline_titles },
         on_reposition = cmdline.adapters.blink,
     })
 else
