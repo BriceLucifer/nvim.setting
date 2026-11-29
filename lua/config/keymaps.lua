@@ -1,5 +1,6 @@
 -- 快捷键和自定义命令。LSP 的按键在 code.lua，只在挂上语言服务的文件里生效。
--- 空格为 leader：f 查找、s 窗口、b 缓冲区、t 标签页、g Git、l LSP、m 消息、u 撤销历史、e 文件管理、w 保存、q 退出。
+-- 空格为 leader：f 查找、s 窗口、b 缓冲区、t 标签页、g Git、l LSP、a 参数、m 消息、n 通知、u 撤销历史、
+-- e / E 文件管理（所在目录 / 工作目录）、w 保存、q 退出、? 当前文件专属的按键。
 local map = vim.keymap.set
 local tools = require("config.tools")
 local pick = tools.pick
@@ -138,6 +139,11 @@ end, { desc = "Search & replace (搜索替换)" })
 -- 消息在右下角浮出几秒，通知是右上角的卡片；这两个键翻看各自的历史。
 map("n", "<leader>m", "<cmd>messages<CR>", { silent = true, desc = "Message history (消息历史)" })
 map("n", "<leader>n", "<cmd>Notifications<CR>", { silent = true, desc = "Notification history (通知历史)" })
+
+-- 只列出当前文件专属的按键：挂上语言服务后才有的 gd、K、<leader>l…，oil 里的按键等。
+map("n", "<leader>?", function()
+    require("which-key").show({ global = false })
+end, { desc = "Buffer keymaps (当前文件的按键)" })
 
 -- 撤销历史树：能回到任意一次修改，包括被新修改"分叉"掉的那些；再按一次关闭。
 -- Neovim 0.12 自带的 nvim.undotree，第一次按下时才加载。
