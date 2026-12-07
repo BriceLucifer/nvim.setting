@@ -56,6 +56,8 @@ M.later(function()
         gh .. "lukas-reineke/indent-blankline.nvim", -- 缩进线和当前作用域。
         gh .. "lewis6991/gitsigns.nvim", -- Git 修改标记。
         { src = gh .. "Saghen/blink.cmp", version = vim.version.range("1.x") }, -- 补全；跟随 1.x 的发布版，自带预编译的匹配器。
+        gh .. "NeogitOrg/neogit", -- Git 面板，Magit 的操作方式。
+        gh .. "sindrets/diffview.nvim", -- 并排看改动和文件历史；Neogit 里看 diff 也用它。
     }, { confirm = false, load = true })
 end)
 

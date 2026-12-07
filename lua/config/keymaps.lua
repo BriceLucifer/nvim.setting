@@ -1,9 +1,11 @@
 -- 快捷键和自定义命令。LSP 的按键在 code.lua，只在挂上语言服务的文件里生效。
--- 空格为 leader：f 查找、s 窗口、b 缓冲区、t 标签页、g Git、l LSP、a 参数、m 消息、n 通知、u 撤销历史、
--- e / E 文件管理（所在目录 / 工作目录）、w 保存、q 退出、? 当前文件专属的按键。
+-- 空格为 leader：f 查找、s 窗口、b 缓冲区、t 工作区与会话、p 项目、g Git、l LSP、a 参数、m 消息、n 通知、
+-- u 撤销历史、e / E 文件管理（所在目录 / 工作目录）、w 保存、q 退出、/ 项目内搜索、, 本工作区的文件、
+-- ? 当前文件专属的按键。
 local map = vim.keymap.set
 local tools = require("config.tools")
 local pick = tools.pick
+local ws = require("config.workspace")
 
 -- 清除搜索高亮
 map("n", "<Esc>", "<cmd>nohlsearch<CR>", { silent = true, desc = "Clear search highlight (清除搜索高亮)" })
@@ -119,6 +121,55 @@ map("n", "<leader>tc", "<cmd>tabclose<CR>", { silent = true, desc = "Close tab (
 map("n", "]t", "<cmd>tabnext<CR>", { silent = true, desc = "Next tab (下一个标签页)" })
 map("n", "[t", "<cmd>tabprevious<CR>", { silent = true, desc = "Previous tab (上一个标签页)" })
 map("n", "<leader>to", "<cmd>tabonly<CR>", { silent = true, desc = "Only this tab (关闭其他工作区)" })
+map("n", "<leader>tt", ws.pick_workspace, { desc = "Switch workspace (切换工作区)" })
+
+-- 会话（Doom 的 SPC q l / L / s / S）：退出时自动保存，启动页按 s 或 <leader>tl 恢复。
+map("n", "<leader>tl", function()
+    ws.load_session()
+end, { desc = "Reload last session (恢复上次会话)" })
+map("n", "<leader>tL", ws.pick_session, { desc = "Load session (选一个会话恢复)" })
+map("n", "<leader>ts", function()
+    if ws.save_session() then
+        vim.notify("会话已保存")
+    end
+end, { desc = "Save session (保存会话)" })
+map("n", "<leader>tS", ws.save_session_as, { desc = "Save session as (会话另存为)" })
+
+-- 项目（Doom 的 SPC p）：从文件往上有 .git 的目录，或 ~/Nexus 下的子目录；打开过的自动记住。
+-- 切换项目会新开一个工作区（标签页），目录设成项目根目录。
+map("n", "<leader>pp", function()
+    ws.pick_project()
+end, { desc = "Switch project (切换项目)" })
+map("n", "<leader>pf", ws.in_project("files"), { desc = "Find file in project (项目内找文件)" })
+map("n", "<leader>pF", function()
+    ws.pick_project(function(dir)
+        pick("files", { cwd = dir })()
+    end, "Find file in project")
+end, { desc = "Find file in other project (在别的项目里找文件)" })
+map("n", "<leader>pr", ws.in_project("oldfiles"), { desc = "Recent project files (项目内最近文件)" })
+map(
+    "n",
+    "<leader>pt",
+    ws.in_project("grep", { search = [[\b(TODO|FIXME|HACK|XXX|NOTE)\b]], no_esc = true }),
+    { desc = "Project TODOs (项目里的 TODO)" }
+)
+map("n", "<leader>pa", ws.add_project, { desc = "Add project (添加项目)" })
+map("n", "<leader>pd", ws.forget_project, { desc = "Remove project (移除项目)" })
+map("n", "<leader>pk", function()
+    local root = ws.current_root()
+    if not root then
+        vim.notify("当前文件不在任何项目里", vim.log.levels.WARN)
+        return
+    end
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+        if vim.bo[buf].buflisted and vim.startswith(vim.api.nvim_buf_get_name(buf), root .. "/") then
+            bufdelete(buf)
+        end
+    end
+end, { desc = "Kill project buffers (关闭项目内的文件)" })
+map("n", "<leader>/", ws.in_project("live_grep"), { desc = "Search project (项目内搜索)" })
+-- 只列出工作目录下的文件；每个工作区的目录是自己的项目，所以就是「这个工作区的文件」。
+map("n", "<leader>,", pick("buffers", { cwd_only = true }), { desc = "Workspace buffers (本工作区的文件)" })
 
 -- 搜索；FZF-Lua 在第一次按下时才加载（见 tools.lua）。
 map("n", "<leader>ff", pick("files"), { desc = "Find files (查找文件)" })
@@ -181,6 +232,37 @@ map("n", "<leader>gb", gs("blame_line"), { desc = "Blame line (查看行归属)"
 -- 光标所在行末尾用灰字显示作者、时间、提交说明，跟着光标走；再按一次关掉。
 map("n", "<leader>gt", gs("toggle_current_line_blame"), { desc = "Toggle line blame (开关行尾作者)" })
 map("n", "<leader>gd", gs("diffthis"), { desc = "Diff this (查看文件差异)" })
+map("n", "<leader>gU", gs("reset_buffer_index"), { desc = "Unstage file (取消暂存整个文件)" })
+map("n", "<leader>gR", function()
+    local name = vim.fn.expand("%:t")
+    if vim.fn.confirm(("丢掉 %s 里全部没暂存的改动？"):format(name), "&Yes\n&No", 2) == 1 then
+        require("gitsigns").reset_buffer()
+    end
+end, { desc = "Revert file (还原整个文件)" })
+
+-- Git 面板（Neogit，Magit 的操作方式）：在新标签页里打开，q 关闭；面板里按 ? 看全部按键。
+-- 对应 Doom 的 SPC g g / g c / g l / g L / g F。打开的是当前文件所在的仓库。
+local function neogit(popup)
+    return function()
+        tools.fzf() -- Neogit 选分支、选提交时用 FZF-Lua，先按本配置的外观初始化。
+        require("neogit").open({ popup, cwd = vim.fs.root(0, ".git") or vim.uv.cwd() })
+    end
+end
+map("n", "<leader>gg", neogit(), { desc = "Neogit status (Git 面板)" })
+map("n", "<leader>gc", neogit("commit"), { desc = "Commit (提交)" })
+map("n", "<leader>gl", neogit("log"), { desc = "Log (提交历史)" })
+map("n", "<leader>gF", neogit("fetch"), { desc = "Fetch (拉取远端)" })
+map("n", "<leader>gL", "<cmd>NeogitLogCurrent<CR>", { silent = true, desc = "File log (这个文件的提交历史)" })
+-- diffview：并排看改动，左边文件列表；再按一次（或 q）关闭。
+map("n", "<leader>gD", function()
+    if require("diffview.lib").get_current_view() then
+        vim.cmd.DiffviewClose()
+    else
+        vim.cmd.DiffviewOpen()
+    end
+end, { desc = "Diff view, all changes (并排查看全部改动)" })
+-- 文件的时间机器（Doom 的 git-timemachine）：这个文件的每一次提交，逐个并排对比。
+map("n", "<leader>gT", "<cmd>DiffviewFileHistory %<CR>", { silent = true, desc = "File history (文件时间机器)" })
 -- 修改块当文本对象：dih 删掉、vih 选中、yih 复制光标所在的这一块修改。
 map({ "o", "x" }, "ih", gs("select_hunk"), { desc = "Git hunk (修改块)" })
 

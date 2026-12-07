@@ -1,4 +1,4 @@
--- 工具：文件管理（oil）、搜索（FZF-Lua）、批量替换（GrugFar）、Git 标记、屏幕内跳转（Flash）。
+-- 工具：文件管理（oil）、搜索（FZF-Lua）、批量替换（GrugFar）、Git 标记与面板、屏幕内跳转（Flash）。
 -- 快捷键见 keymaps.lua。
 local M = {}
 
@@ -101,6 +101,26 @@ require("config.plugins").later(function()
         signs = { add = bar, change = bar, delete = bar, topdelete = bar, changedelete = bar, untracked = bar },
         signs_staged = { add = bar, change = bar, delete = bar, topdelete = bar, changedelete = bar },
         preview_config = { border = "rounded" },
+    })
+end)
+
+-- Git 面板：Neogit（Magit 的操作方式）+ diffview（并排看改动、文件历史）。
+-- Neogit 在新标签页里打开，占满屏幕，q 关掉后回到原来的布局；里面按 ? 看全部按键。
+-- 它自带的「在当前窗口打开」会在关闭时执行全局 :cd，把工作区的 :tcd 冲掉，所以保留标签页方式。
+-- 启动完成后才加载（见 plugins.lua 的 later）。
+require("config.plugins").later(function()
+    local closed, opened = "\u{f105}", "\u{f107}" -- 折叠 / 展开的小箭头，和行号列的折叠标记一样
+    require("neogit").setup({
+        graph_style = "unicode",
+        signs = { hunk = { "", "" }, item = { closed, opened }, section = { closed, opened } },
+        integrations = { diffview = true, fzf_lua = true },
+    })
+
+    -- diffview 默认没有 q 关闭，补上；其余按键见 :h diffview-maps。
+    local close = { "n", "q", "<cmd>DiffviewClose<CR>", { desc = "Close diff view (关闭对比)" } }
+    require("diffview").setup({
+        enhanced_diff_hl = true,
+        keymaps = { view = { close }, file_panel = { close }, file_history_panel = { close } },
     })
 end)
 

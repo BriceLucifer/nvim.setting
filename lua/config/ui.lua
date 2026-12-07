@@ -93,6 +93,7 @@ require("catppuccin").setup({
             BarChange = { fg = C.yellow, bg = fill },
             BarDelete = { fg = C.red, bg = fill },
             BarBranch = { fg = C.mauve, bg = fill },
+            BarWorkspace = { fg = C.sapphire, bg = fill },
             BarLsp = { fg = C.yellow, bg = fill },
             BarActivity = { fg = C.peach, bg = fill, bold = true },
 
@@ -328,7 +329,8 @@ require("which-key").setup({
         { "<leader>f", group = "Find (查找)" },
         { "<leader>s", group = "Window (窗口)" },
         { "<leader>b", group = "Buffer (缓冲区)" },
-        { "<leader>t", group = "Tab (标签页)" },
+        { "<leader>t", group = "Workspace / Session (工作区 / 会话)" },
+        { "<leader>p", group = "Project (项目)" },
         { "<leader>g", group = "Git" },
         { "<leader>l", group = "LSP (语言服务)" },
         { "<leader>a", group = "Argument (参数)" },

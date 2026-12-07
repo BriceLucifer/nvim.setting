@@ -1,6 +1,7 @@
 -- 浮动状态胶囊（incline）：每个窗口右上角一个，替代状态栏和标签栏。
 --   所有窗口：图标、文件名（重名时带上级目录）、修改圆点。
---   当前窗口：左端模式色块；右边依次是 正在发生的事（宏、选区、搜索）、诊断、Git 改动、分支、语言服务。
+--   当前窗口：左端模式色块；右边依次是 正在发生的事（宏、选区、搜索）、诊断、Git 改动、分支、语言服务、
+--             工作区（不止一个标签页时：第几个 / 共几个、项目名）。
 -- 只显示有内容的段，没有就不占位置。胶囊的颜色（Bar*）在 ui.lua 的配色里。
 local api = vim.api
 local group = api.nvim_create_augroup("ConfigCapsule", { clear = true })
@@ -198,6 +199,14 @@ local function render(props)
         if #servers > 0 then
             extras[#extras + 1] = { { "\u{f013} " .. table.concat(servers, " "), group = "BarLsp" } }
         end
+
+        -- 工作区：名字是这个标签页的目录名（切换项目时用 :tcd 设的）。
+        local tabs = #api.nvim_list_tabpages()
+        if tabs > 1 then
+            local nr = api.nvim_tabpage_get_number(api.nvim_win_get_tabpage(win))
+            local name = vim.fs.basename(vim.fn.getcwd(-1, nr))
+            extras[#extras + 1] = { { ("\u{f24d} %d/%d %s"):format(nr, tabs, name), group = "BarWorkspace" } }
+        end
     end
 
     local free = free_width(win, buf)
@@ -247,5 +256,8 @@ api.nvim_create_autocmd({
     "LspDetach",
     "BufModifiedSet",
     "CmdlineLeave",
+    "TabEnter",
+    "TabClosed",
+    "DirChanged",
 }, { group = group, callback = refresh })
 api.nvim_create_autocmd("User", { group = group, pattern = "GitSignsUpdate", callback = refresh })

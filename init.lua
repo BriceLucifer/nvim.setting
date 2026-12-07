@@ -17,6 +17,7 @@ local modules = {
     "capsule", -- 每个窗口右上角的状态胶囊（颜色在 ui 里定义，所以排在它后面）
     "dashboard", -- 启动页
     "tools", -- 文件管理、搜索、替换、Git、跳转
+    "workspace", -- 项目、工作区、会话
     "code", -- 语法高亮、文本对象、补全、LSP
     "keymaps", -- 快捷键和自定义命令
     "neovide", -- 只在 Neovide 里生效

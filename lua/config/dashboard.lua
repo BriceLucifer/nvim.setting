@@ -27,6 +27,22 @@ local items = {
     { icon = "\u{f15b}", label = "New buffer", key = "e", action = vim.cmd.enew },
     { icon = "\u{f002}", label = "Find file", key = "f", action = pick("files") },
     { icon = "\u{f1da}", label = "Recently opened files", key = "r", action = pick("oldfiles") },
+    {
+        icon = "\u{f0e2}",
+        label = "Reload last session",
+        key = "s",
+        action = function()
+            require("config.workspace").load_session()
+        end,
+    },
+    {
+        icon = "\u{f0b1}",
+        label = "Open project",
+        key = "p",
+        action = function()
+            require("config.workspace").pick_project()
+        end,
+    },
     { icon = "\u{f031}", label = "Word finder", key = "g", action = pick("live_grep") },
     { icon = "\u{f07b}", label = "Explorer", key = "-", action = open_explorer },
     { icon = "\u{f013}", label = "Config", key = "c", action = pick("files", { cwd = vim.fn.stdpath("config") }) },
