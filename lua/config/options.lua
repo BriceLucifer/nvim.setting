@@ -74,8 +74,8 @@ opt.timeoutlen = 400
 -- Ctrl-o / Ctrl-i 像浏览器的后退 / 前进：跳回去后再去新位置，「前进」记录作废；返回时连滚动位置一起恢复。
 opt.jumpoptions = "stack,view"
 
--- 找到 fish 时使用，否则保留默认 shell。
-local fish = vim.fn.exepath("fish")
+-- 找到 fish 时使用，否则保留默认 shell；常见路径直接检查，省掉启动时扫一遍 PATH。
+local fish = vim.uv.fs_access("/opt/homebrew/bin/fish", "X") and "/opt/homebrew/bin/fish" or vim.fn.exepath("fish")
 if fish ~= "" then
     opt.shell = fish
 end

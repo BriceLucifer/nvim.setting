@@ -1,7 +1,7 @@
 -- 浮动状态胶囊（incline）：每个窗口右上角一个，替代状态栏和标签栏。
 --   所有窗口：图标、文件名（重名时带上级目录）、修改圆点。
---   当前窗口：左端模式色块；右边依次是 正在发生的事（宏、选区、搜索）、诊断、Git 改动、分支、语言服务、
---             工作区（不止一个标签页时：第几个 / 共几个、项目名）。
+--   当前窗口：左端模式色块；右边依次是 正在发生的事（宏、选区、搜索）、诊断、当前语法节点（函数 / 类型 / 标题）、
+--             Git 改动、分支、语言服务、工作区（不止一个标签页时：第几个 / 共几个、项目名）。
 -- 只显示有内容的段，没有就不占位置。胶囊的颜色（Bar*）在 ui.lua 的配色里。
 local api = vim.api
 local group = api.nvim_create_augroup("ConfigCapsule", { clear = true })
@@ -44,26 +44,48 @@ local function icon_group(color)
     return name
 end
 
--- 文件名；有别的已打开文件同名时，前面带上级目录以示区分。
+-- 文件名缓存；只有打开 / 关闭 / 改名文件时才重算重名表，平时移动光标 O(1) 直取。
+local label_cache = {}
+api.nvim_create_autocmd({ "BufAdd", "BufDelete", "BufWipeout", "BufFilePost" }, {
+    group = group,
+    callback = function()
+        label_cache = {}
+    end,
+})
+
 local function file_label(buf)
+    local cached = label_cache[buf]
+    if cached then
+        return cached[1] or nil, cached[2]
+    end
     local path = api.nvim_buf_get_name(buf)
     if path == "" then
         return nil, "[No Name]"
     end
     local tail = vim.fs.basename(path)
+    local dir
     for _, other in ipairs(api.nvim_list_bufs()) do
-        if other ~= buf and vim.bo[other].buflisted and vim.fs.basename(api.nvim_buf_get_name(other)) == tail then
-            return vim.fs.basename(vim.fs.dirname(path)) .. "/", tail
+        if other ~= buf and api.nvim_buf_is_valid(other) and vim.bo[other].buflisted then
+            local other_name = api.nvim_buf_get_name(other)
+            if other_name ~= "" and vim.fs.basename(other_name) == tail then
+                dir = vim.fs.basename(vim.fs.dirname(path)) .. "/"
+                break
+            end
         end
     end
-    return nil, tail
+    label_cache[buf] = { dir or false, tail }
+    return dir, tail
 end
 
--- 只在正在发生时出现：录制中的宏、可视选区大小、搜索位置。
+-- 只在正在发生时出现：录制中的宏、多光标数量、可视选区大小、搜索位置。
 local function activity(mode)
     local recording = vim.fn.reg_recording()
     if recording ~= "" then
         return "\u{f111} @" .. recording
+    end
+    local mc = package.loaded["multicursor-nvim"]
+    if mc and mc.hasCursors() then
+        return "\u{f245} " .. mc.numCursors() .. " cursors"
     end
     if mode == "v" or mode == "V" or mode == "\22" then
         local lines = math.abs(vim.fn.line("v") - vim.fn.line(".")) + 1
@@ -82,13 +104,144 @@ local function activity(mode)
     end
 end
 
--- 胶囊可以占用的宽度：窗口宽度减去窗口第一行文字的宽度，这样不会盖住代码。
--- 只量窗口宽度那么长的一段：压缩过的 JSON 之类一行几 MB，每次光标移动都整行量一遍会卡。
+-- 当前光标所在的语法结构名字（原生 Treesitter，不装额外插件）：
+-- 函数式语言显示 λ name，系统 / 脚本语言显示 ƒ name，类型显示 τ Type，文档标题显示 § Title。
+local FUNC_NODES = {
+    function_declaration = true,
+    function_definition = true,
+    function_item = true,
+    local_function = true,
+    method_declaration = true,
+    method_definition = true,
+    let_binding = true,
+    ["function"] = true,
+    bind = true,
+}
+local TYPE_NODES = {
+    struct_item = true,
+    enum_item = true,
+    trait_item = true,
+    impl_item = true,
+    class_declaration = true,
+    class_definition = true,
+    struct_specifier = true,
+    class_specifier = true,
+    type_spec = true,
+    module_binding = true,
+    type_binding = true,
+}
+local HEADING_NODES = {
+    heading = true,
+    atx_heading = true,
+}
+local FP_FT = { ocaml = true, haskell = true, lhaskell = true }
+
+local function extract_ident(node, buf)
+    local target = node:field("name")[1] or node:field("pattern")[1] or node:field("type")[1]
+    if not target then
+        local decl = node:field("declarator")[1]
+        while decl do
+            local dt = decl:type()
+            if dt == "identifier" or dt == "field_identifier" or dt == "qualified_identifier" or dt == "destructor_name" then
+                target = decl
+                break
+            end
+            decl = decl:field("declarator")[1] or decl:named_child(0)
+        end
+    end
+    if not target then
+        for child in node:iter_children() do
+            local ct = child:type()
+            if ct == "identifier" or ct == "value_name" or ct == "variable" or ct == "type_identifier" then
+                target = child
+                break
+            end
+        end
+    end
+    if not target then
+        return nil
+    end
+    local text = vim.treesitter.get_node_text(target, buf):match("^[^\n]+")
+    if not text then
+        return nil
+    end
+    -- OCaml 的 let f x y = … 若 pattern 含参数或括号，只取绑定名。
+    text = vim.trim(text):match("^([%w_'.:~<>]+)") or vim.trim(text)
+    if text == "" or text == "_" or text == "()" then
+        return nil
+    end
+    return text
+end
+
+local sym_cache = {}
+api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    callback = function(event)
+        sym_cache[event.buf] = nil
+    end,
+})
+
+local function current_symbol(win, buf)
+    if not vim.treesitter.highlighter.active[buf] then
+        return nil
+    end
+    local row = api.nvim_win_get_cursor(win)[1]
+    local tick = api.nvim_buf_get_changedtick(buf)
+    local cached = sym_cache[buf]
+    if cached and cached[1] == row and cached[2] == tick then
+        return cached[3] or nil
+    end
+
+    local ok, result = pcall(function()
+        local pos = api.nvim_win_get_cursor(win)
+        local node = vim.treesitter.get_node({
+            bufnr = buf,
+            pos = { pos[1] - 1, pos[2] },
+            ignore_injections = true,
+        })
+        local ft = vim.bo[buf].filetype
+        local fn_prefix = FP_FT[ft] and "\u{03bb} " or "\u{0192} "
+        local fallback
+        while node do
+            local nt = node:type()
+            if FUNC_NODES[nt] then
+                local name = extract_ident(node, buf)
+                if name then
+                    return fn_prefix .. name
+                end
+            elseif HEADING_NODES[nt] then
+                local line = vim.treesitter.get_node_text(node, buf):match("^[^\n]+") or ""
+                line = vim.trim(line:gsub("^[=#]+%s*", ""))
+                if line ~= "" then
+                    return "\u{00a7} " .. line
+                end
+            elseif not fallback and TYPE_NODES[nt] then
+                local name = extract_ident(node, buf)
+                if name then
+                    fallback = "\u{03c4} " .. name
+                end
+            end
+            node = node:parent()
+        end
+        return fallback
+    end)
+
+    local sym = ok and result or nil
+    if sym and vim.fn.strdisplaywidth(sym) > 28 then
+        sym = vim.fn.strcharpart(sym, 0, 26) .. "…"
+    end
+    sym_cache[buf] = { row, tick, sym or false }
+    return sym
+end
+
+-- 胶囊可以占用的宽度：窗口宽度减去行号列和窗口第一行文字的宽度，这样不会盖住代码。
+-- 不用 getwininfo() 构造整张窗口字典；只量窗口宽度那么长的一段，遇到一行几 MB 的压缩 JSON 也不卡。
 local function free_width(win, buf)
     local top = vim.fn.line("w0", win)
-    local info = vim.fn.getwininfo(win)[1]
-    local text = (api.nvim_buf_get_lines(buf, top - 1, top, false)[1] or ""):sub(1, info.width * 4)
-    return info.width - info.textoff - vim.fn.strdisplaywidth(text) - 2
+    local win_w = api.nvim_win_get_width(win)
+    local textoff = vim.wo[win].number and (math.max(3, #tostring(api.nvim_buf_line_count(buf))) + 3) or 0
+    local text = (api.nvim_buf_get_lines(buf, top - 1, top, false)[1] or ""):sub(1, win_w * 4)
+    return win_w - textoff - vim.fn.strdisplaywidth(text) - 2
 end
 
 -- 胶囊由若干小段 { 文字, group = 高亮组 } 组成；add 往一组里追加一段。
@@ -180,6 +333,11 @@ local function render(props)
             { (count[severity.HINT] or 0) + (count[severity.INFO] or 0), "\u{f0eb}", "BarHint" },
         })
 
+        local sym = current_symbol(win, buf)
+        if sym then
+            extras[#extras + 1] = { { sym, group = "BarSymbol" } }
+        end
+
         local git = vim.b[buf].gitsigns_status_dict
         if git then
             add_counts(extras, {
@@ -204,8 +362,8 @@ local function render(props)
         local tabs = #api.nvim_list_tabpages()
         if tabs > 1 then
             local nr = api.nvim_tabpage_get_number(api.nvim_win_get_tabpage(win))
-            local name = vim.fs.basename(vim.fn.getcwd(-1, nr))
-            extras[#extras + 1] = { { ("\u{f24d} %d/%d %s"):format(nr, tabs, name), group = "BarWorkspace" } }
+            local name_ws = vim.fs.basename(vim.fn.getcwd(-1, nr))
+            extras[#extras + 1] = { { ("\u{f24d} %d/%d %s"):format(nr, tabs, name_ws), group = "BarWorkspace" } }
         end
     end
 
@@ -243,9 +401,16 @@ incline.setup({
     },
     hide = { cursorline = false, focused_win = false, only_win = false },
 })
--- incline 自己只在光标移动等事件时重画；这些状态变化也要立刻反映。
+-- incline 自己只在光标移动等事件时重画；这些状态变化也要立刻反映。同一事件循环内合并为一次重画。
+local refresh_pending = false
 local function refresh()
-    vim.schedule(incline.refresh)
+    if not refresh_pending then
+        refresh_pending = true
+        vim.schedule(function()
+            refresh_pending = false
+            incline.refresh()
+        end)
+    end
 end
 api.nvim_create_autocmd({
     "ModeChanged",

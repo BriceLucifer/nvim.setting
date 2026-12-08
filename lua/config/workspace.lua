@@ -93,7 +93,12 @@ function M.forget(dir)
 end
 
 -- SEARCH_PATH 下的子目录（不含隐藏目录），按名字排序。
-local function searched()
+-- 平时查文件根时复用会话级缓存，避免每次切缓冲区都扫磁盘；打开项目选择器时传 refresh=true 现扫。
+local searched_cache
+local function searched(refresh)
+    if searched_cache and not refresh then
+        return searched_cache
+    end
     local dirs = {}
     for _, base in ipairs(SEARCH_PATH) do
         base = normalize(base)
@@ -106,13 +111,14 @@ local function searched()
         end
     end
     table.sort(dirs)
+    searched_cache = dirs
     return dirs
 end
 
 -- 全部项目：记住的（最近用过的在前），再加上 SEARCH_PATH 下还没打开过的。已经不存在的目录跳过。
 function M.projects()
     local list, seen = {}, {}
-    for _, source in ipairs({ known_projects(), searched() }) do
+    for _, source in ipairs({ known_projects(), searched(true) }) do
         for _, dir in ipairs(source) do
             if not seen[dir] and vim.fn.isdirectory(dir) == 1 then
                 seen[dir] = true
@@ -138,17 +144,37 @@ function M.root(path)
     return root
 end
 
+-- 缓冲区级的项目根缓存，免得每次切窗口、切缓冲区都重新往上查文件系统。
+local function buf_root(buf)
+    local cached = vim.b[buf].project_root
+    if cached ~= nil then
+        return cached or nil
+    end
+    local name = api.nvim_buf_get_name(buf)
+    if vim.bo[buf].buftype ~= "" or name == "" then
+        return nil
+    end
+    local root = M.root(name)
+    vim.b[buf].project_root = root or false
+    return root
+end
+
+api.nvim_create_autocmd("BufFilePost", {
+    group = group,
+    callback = function(event)
+        vim.b[event.buf].project_root = nil
+    end,
+})
+
 -- 当前文件所在的项目；oil 里按它显示的目录算；没有文件（启动页、Git 面板）时按工作目录算。
 function M.current_root()
     local buf = api.nvim_get_current_buf()
-    local name = api.nvim_buf_get_name(buf)
-    local path = vim.uv.cwd()
     if vim.bo[buf].filetype == "oil" then
-        path = require("oil").get_current_dir(buf) or path
-    elseif vim.bo[buf].buftype == "" and name ~= "" then
-        path = name
+        return M.root(require("oil").get_current_dir(buf) or vim.uv.cwd())
+    elseif vim.bo[buf].buftype == "" and api.nvim_buf_get_name(buf) ~= "" then
+        return buf_root(buf)
     end
-    return M.root(path)
+    return M.root(vim.uv.cwd())
 end
 
 -- 返回一个「在当前项目里打开某个搜索」的函数；不在项目里时就在工作目录里搜。
@@ -163,11 +189,7 @@ end
 api.nvim_create_autocmd("BufEnter", {
     group = group,
     callback = function(event)
-        local name = api.nvim_buf_get_name(event.buf)
-        if vim.bo[event.buf].buftype ~= "" or name == "" then
-            return
-        end
-        local root = M.root(name)
+        local root = buf_root(event.buf)
         if root then
             M.remember(root)
         end

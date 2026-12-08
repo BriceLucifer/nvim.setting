@@ -28,6 +28,10 @@ require("catppuccin").setup({
             StatusLineNC = { fg = C.surface1, bg = "NONE" },
             MsgArea = { fg = C.subtext1 },
             CursorLineNr = { fg = C.peach, bold = true },
+            DiagnosticLineNrError = { fg = C.red },
+            DiagnosticLineNrWarn = { fg = C.yellow },
+            DiagnosticLineNrErrorBold = { fg = C.red, bold = true },
+            DiagnosticLineNrWarnBold = { fg = C.yellow, bold = true },
             Folded = { bg = C.surface0 },
 
             -- 补全菜单。
@@ -57,9 +61,44 @@ require("catppuccin").setup({
             FzfLuaFzfBorder = { link = "FloatBorder" },
             BlinkCmpLabelMatch = { fg = C.blue, bold = true },
 
-            -- 缩进线：平时几乎看不见，当前作用域亮一档。
-            IblIndent = { fg = C.surface0, nocombine = true },
-            IblScope = { fg = C.overlay2, nocombine = true },
+            -- 缩进线（blink.indent）：平时几乎看不见，当前作用域亮一档。
+            BlinkIndent = { fg = C.surface0, nocombine = true },
+            BlinkIndentScope = { fg = C.overlay2, nocombine = true },
+
+            -- 右下角按键提示浮窗（which-key）：与启动页菜单、胶囊共用同一套色彩语义（紫键、蓝组、灰分隔线、无底色圆角框）。
+            WhichKey = { fg = C.mauve, bold = true },
+            WhichKeyGroup = { fg = C.blue },
+            WhichKeyDesc = { fg = C.text },
+            WhichKeySeparator = { fg = C.overlay0 },
+            WhichKeyNormal = { link = "NormalFloat" },
+            WhichKeyBorder = { link = "FloatBorder" },
+            WhichKeyTitle = { link = "FloatTitle" },
+
+            -- 多光标：主/副光标用醒目的桃橙色块，匹配预览柔和提亮。
+            MultiCursorCursor = { fg = C.base, bg = C.peach, bold = true },
+            MultiCursorVisual = { bg = C.surface1 },
+            MultiCursorMatchPreview = { fg = C.peach, bg = C.surface0, bold = true },
+
+            -- Markdown 原位排版（render-markdown）：不铺刺眼的整行彩色底条，圆角细线表格，代码块仅微微衬底。
+            RenderMarkdownH1 = { fg = C.blue, bold = true },
+            RenderMarkdownH2 = { fg = C.mauve, bold = true },
+            RenderMarkdownH3 = { fg = C.sapphire, bold = true },
+            RenderMarkdownH4 = { fg = C.teal, bold = true },
+            RenderMarkdownH5 = { fg = C.peach, bold = true },
+            RenderMarkdownH6 = { fg = C.overlay2, bold = true },
+            RenderMarkdownCode = { bg = C.mantle },
+            RenderMarkdownCodeBorder = { fg = C.surface1, bg = C.mantle },
+            RenderMarkdownCodeInline = { fg = C.peach, bg = C.surface0 },
+            RenderMarkdownTableHead = { fg = C.surface2 },
+            RenderMarkdownTableRow = { fg = C.surface1 },
+            RenderMarkdownDash = { fg = C.surface1 },
+            RenderMarkdownBullet = { fg = C.overlay2 },
+            RenderMarkdownQuote = { fg = C.mauve },
+
+            -- 可编辑 Quickfix（quicker）：细分隔线与弱化行号，和全局极简线条统一。
+            QuickFixLine = { bg = "NONE", bold = true },
+            qfSeparator = { fg = C.surface1 },
+            qfLineNr = { fg = C.overlay1 },
 
             -- Git 细条。
             GitSignsAdd = { fg = C.green },
@@ -94,6 +133,7 @@ require("catppuccin").setup({
             BarDelete = { fg = C.red, bg = fill },
             BarBranch = { fg = C.mauve, bg = fill },
             BarWorkspace = { fg = C.sapphire, bg = fill },
+            BarSymbol = { fg = C.blue, bg = fill },
             BarLsp = { fg = C.yellow, bg = fill },
             BarActivity = { fg = C.peach, bg = fill, bold = true },
 
@@ -193,7 +233,9 @@ vim.ui.input = function(opts, on_confirm)
         style = "minimal",
         border = "rounded",
         title = " " .. title .. " ",
+        title_pos = "left",
     })
+    vim.wo[win].winhighlight = "NormalFloat:NormalFloat,FloatBorder:FloatBorder,FloatTitle:FloatTitle"
     vim.cmd("startinsert!")
 
     local done = false
@@ -229,9 +271,57 @@ vim.ui.select = function(...)
 end
 
 --------------------------------------------------------------------------------
--- 行号列（手写的 'statuscolumn'）：折叠标记 + 行号 + Git 细条。
+-- 行号列（手写的 'statuscolumn'）：折叠标记 + 行号（带零宽度诊断染色）+ Git 细条。
 -- 只有当前窗口显示相对行号和当前行高亮，其他窗口显示普通行号。
+-- 性能设计：
+--   1. Git 标记直接查 gitsigns 专属命名空间（limit = 1），不扫全量 extmark。
+--   2. 诊断行号按缓冲区在 DiagnosticChanged 时预计算成哈希表，重绘时 O(1) 查表。
+--   3. 行数位数按 changedtick 缓存，工具面板直接清空窗口级 statuscolumn 免调 Lua。
 --------------------------------------------------------------------------------
+local FILE_STC = "%{%v:lua.StatusColumn()%}"
+local git_ns = api.nvim_create_namespace("gitsigns_signs_")
+local git_staged_ns = api.nvim_create_namespace("gitsigns_signs_staged")
+local SEV_ERR, SEV_WARN = vim.diagnostic.severity.ERROR, vim.diagnostic.severity.WARN
+
+local diag_lines = {}
+local buf_digits = {}
+
+api.nvim_create_autocmd("DiagnosticChanged", {
+    group = group,
+    callback = function(event)
+        local map = {}
+        for _, d in ipairs(event.data.diagnostics) do
+            local sev = d.severity
+            if sev == SEV_ERR or sev == SEV_WARN then
+                local lnum = d.lnum + 1
+                if not map[lnum] or sev < map[lnum] then
+                    map[lnum] = sev
+                end
+            end
+        end
+        diag_lines[event.buf] = next(map) and map or nil
+    end,
+})
+
+api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    callback = function(event)
+        diag_lines[event.buf] = nil
+        buf_digits[event.buf] = nil
+    end,
+})
+
+local function line_digits(buf)
+    local tick = api.nvim_buf_get_changedtick(buf)
+    local entry = buf_digits[buf]
+    if entry and entry[1] == tick then
+        return entry[2]
+    end
+    local digits = math.max(3, #tostring(api.nvim_buf_line_count(buf)))
+    buf_digits[buf] = { tick, digits }
+    return digits
+end
+
 function _G.StatusColumn()
     local win = api.nvim_get_current_win() -- 求值时「当前窗口」就是正在画的那个窗口。
     local buf = api.nvim_win_get_buf(win)
@@ -239,35 +329,43 @@ function _G.StatusColumn()
         return ""
     end
 
-    local width = math.max(3, #tostring(api.nvim_buf_line_count(buf)))
+    local width = line_digits(buf)
     -- 换行显示的续行和虚拟行：留空。
     if vim.v.virtnum ~= 0 then
         return (" "):rep(width + 3) .. "%*"
     end
 
     local lnum = vim.v.lnum
+    local rel = vim.v.relnum
+    local rnu = vim.wo[win].relativenumber
     local fold = vim.fn.foldclosed(lnum) == lnum and "\u{f105}" or " "
-    local num = (vim.wo[win].relativenumber and vim.v.relnum ~= 0) and vim.v.relnum or lnum
-    local git = " "
-    local marks = api.nvim_buf_get_extmarks(
-        buf,
-        -1,
-        { lnum - 1, 0 },
-        { lnum - 1, -1 },
-        { type = "sign", details = true }
-    )
-    for _, mark in ipairs(marks) do
-        local sign_hl = mark[4].sign_hl_group
-        if sign_hl and sign_hl:find("^GitSigns") then
-            git = "%#" .. sign_hl .. "#▎"
-            break
-        end
+    local num = (rnu and rel ~= 0) and rel or lnum
+
+    -- 零宽度诊断提示：报错 / 警告不单占符号列，直接把那一行的行号数字染成红 / 黄。
+    local sev = diag_lines[buf] and diag_lines[buf][lnum]
+    local num_str = ("%" .. width .. "d"):format(num)
+    if sev == SEV_ERR then
+        num_str = (rnu and rel == 0 and "%#DiagnosticLineNrErrorBold#" or "%#DiagnosticLineNrError#")
+            .. num_str
+            .. "%*"
+    elseif sev == SEV_WARN then
+        num_str = (rnu and rel == 0 and "%#DiagnosticLineNrWarnBold#" or "%#DiagnosticLineNrWarn#") .. num_str .. "%*"
     end
+
+    local git = " "
+    local pos = { lnum - 1, 0 }
+    local end_pos = { lnum - 1, -1 }
+    local mark = api.nvim_buf_get_extmarks(buf, git_ns, pos, end_pos, { limit = 1, details = true })[1]
+        or api.nvim_buf_get_extmarks(buf, git_staged_ns, pos, end_pos, { limit = 1, details = true })[1]
+    if mark and mark[4] and mark[4].sign_hl_group then
+        git = "%#" .. mark[4].sign_hl_group .. "#▎"
+    end
+
     -- 结尾的 %* 不能省：结果如果只有空格和数字，会被当成数字处理，前后的空格就丢了。
-    return fold .. ("%" .. width .. "d"):format(num) .. " " .. git .. "%*"
+    return fold .. num_str .. " " .. git .. "%*"
 end
 
-vim.o.statuscolumn = "%{%v:lua.StatusColumn()%}"
+vim.o.statuscolumn = FILE_STC
 
 local editor_focused = true
 local function update_window_focus()
@@ -277,10 +375,12 @@ local function update_window_focus()
         local wo = vim.wo[win][0]
         if is_file(api.nvim_win_get_buf(win)) then
             local active = editor_focused and win == current
+            wo.statuscolumn = FILE_STC
             wo.number = true
             wo.relativenumber = active
             wo.cursorline = active
         elseif api.nvim_win_get_config(win).relative == "" then
+            wo.statuscolumn = ""
             wo.relativenumber = false
         end
     end
@@ -298,47 +398,53 @@ api.nvim_create_autocmd({ "FocusGained", "FocusLost" }, {
 })
 
 --------------------------------------------------------------------------------
--- 缩进线：静态细线，当前作用域亮一档。
+-- 缩进线（blink.indent）、平滑滚动、按键提示：不影响第一屏画面，启动完成后加载。
 --------------------------------------------------------------------------------
 require("config.plugins").later(function()
-    require("ibl").setup({
-        -- tab_char 要写明：开了 list 后它默认借用 listchars 里的 Tab 符号（»），缩进线就变样了。
-        indent = { char = "▏", tab_char = "▏" },
-        scope = { char = "▎", show_start = false, show_end = false },
-        exclude = { filetypes = { "dashboard", "oil", "help", "grug-far" } },
+    require("blink.indent").setup({
+        blocked = {
+            buftypes = { include_defaults = true },
+            filetypes = { include_defaults = true, "oil", "grug-far" },
+        },
+        -- ii / ai 已留给条件语句文本对象；缩进作用域改用 iI / aI，同时提供 [i / ]i 跳作用域首尾。
+        mappings = {
+            border = "both",
+            object_scope = "iI",
+            object_scope_with_border = "aI",
+            goto_top = "[i",
+            goto_bottom = "]i",
+        },
+        static = { enabled = true, char = "▏", highlights = { "BlinkIndent" } },
+        scope = { enabled = true, char = "▎", highlights = { "BlinkIndentScope" }, underline = { enabled = false } },
+    })
+
+    require("neoscroll").setup({
+        mappings = { "<C-u>", "<C-d>", "<C-b>", "<C-f>", "zt", "zz", "zb" },
+        duration_multiplier = 0.5,
+        easing = "quadratic",
+        hide_cursor = false,
+    })
+
+    require("which-key").setup({
+        preset = "helix",
+        delay = 200,
+        spec = {
+            { "<leader>f", group = "Find (查找)" },
+            { "<leader>s", group = "Window (窗口)" },
+            { "<leader>b", group = "Buffer (缓冲区)" },
+            { "<leader>t", group = "Workspace / Session (工作区 / 会话)" },
+            { "<leader>p", group = "Project (项目)" },
+            { "<leader>g", group = "Git" },
+            { "<leader>l", group = "LSP (语言服务)" },
+            { "<leader>a", group = "Argument (参数)" },
+            { "<leader>m", group = "Multicursor (多光标)" },
+            { "<leader>r", group = "REPL (交互求值)" },
+        },
+        win = { border = "rounded", title = false, padding = { 1, 2 } },
+        -- 描述为 English (中文)；先按分组、再按字母排序，同类按键聚在一起。
+        sort = { "group", "alphanum" },
+        icons = { mappings = false, breadcrumb = "»", separator = "→", group = "", rules = false },
+        show_help = false,
+        show_keys = false,
     })
 end)
-
---------------------------------------------------------------------------------
--- 平滑滚动：翻页短促减速，不拖沓。
---------------------------------------------------------------------------------
-require("neoscroll").setup({
-    mappings = { "<C-u>", "<C-d>", "<C-b>", "<C-f>", "zt", "zz", "zb" },
-    duration_multiplier = 0.5,
-    easing = "quadratic",
-    hide_cursor = false,
-})
-
---------------------------------------------------------------------------------
--- 按键提示：前缀键停顿 200ms 后在右下角列出可用按键。
---------------------------------------------------------------------------------
-require("which-key").setup({
-    preset = "helix",
-    delay = 200,
-    spec = {
-        { "<leader>f", group = "Find (查找)" },
-        { "<leader>s", group = "Window (窗口)" },
-        { "<leader>b", group = "Buffer (缓冲区)" },
-        { "<leader>t", group = "Workspace / Session (工作区 / 会话)" },
-        { "<leader>p", group = "Project (项目)" },
-        { "<leader>g", group = "Git" },
-        { "<leader>l", group = "LSP (语言服务)" },
-        { "<leader>a", group = "Argument (参数)" },
-    },
-    win = { title = false, padding = { 1, 2 } },
-    -- 描述为 English (中文)；先按分组、再按字母排序，同类按键聚在一起。
-    sort = { "group", "alphanum" },
-    icons = { mappings = false, breadcrumb = "»", separator = "→", group = "", rules = false },
-    show_help = false,
-    show_keys = false,
-})

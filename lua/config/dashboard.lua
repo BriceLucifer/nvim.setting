@@ -2,12 +2,15 @@
 -- 画面是一个倾斜的旋涡星系：金色的核心、两条蓝色的旋臂、旋臂上粉色的恒星诞生区，
 -- 周围是稀疏的星空。菜单浮在左上方。
 --
--- 画面用盲文点阵字符画成（每格 2×4 个点，亮度越高点越密）。第一帧按窗口大小现算一次后缓存，
--- 打开时直接读，不拖慢启动。之后星系慢慢转动：每一帧也只算一次，算过的存进缓存文件，
--- 转完第一圈以后就只是每秒换几次画面。离开启动页或终端失去焦点时停下。窗口太小时只显示菜单。
+-- 画面用盲文点阵字符画成（每格 2×4 个点，亮度越高点越密）：
+--   1. 第一帧按窗口大小缓存在一个小文件里，打开时直接读，不拖慢启动。
+--   2. 之后的旋转动画通过 vim.uv.new_work 交给独立的后台线程实时计算（20 FPS），
+--      主线程只负责换字和挂临时高亮，零卡顿，也不再落盘几 MB 的多帧缓存。
+--   3. 交互物理：j / k 切换菜单时盘面会产生平滑的阻尼视差倾斜；按 w 触发一次曲速脉冲旋转。
+-- 离开启动页或终端失去焦点时立即停表。窗口太小时只显示菜单。
 local api = vim.api
 local bit = require("bit")
-local floor, sqrt, abs, max, min = math.floor, math.sqrt, math.abs, math.max, math.min
+local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local width = vim.fn.strdisplaywidth
 
 --------------------------------------------------------------------------------
@@ -54,8 +57,9 @@ local quote = "A spiral galaxy, turning slowly."
 local MENU_WIDTH = 40 -- 菜单一行的宽度（格）
 local MIN_WIDTH, MIN_HEIGHT = 96, 26 -- 窗口比这小就不画星系，只显示菜单
 local ANIMATE = true -- 星系是否转动；改成 false 就是一幅静止的画，没有定时器
-local FPS = 6 -- 每秒几帧
-local FRAMES = 120 -- 转半圈（两条旋臂对称，转半圈画面正好重复）分成多少帧
+local FPS = 20 -- 后台线程实时渲染帧率
+local BASE_TILT, BASE_ROT = 0.52, -0.32 -- 默认盘面倾角与长轴朝向
+local BASE_SPEED = math.pi / 140 -- 每帧转过的角度（20 FPS 下约 7 秒转半圈，双旋臂无缝循环）
 
 --------------------------------------------------------------------------------
 -- 颜色。画面里每格用一个字母表示颜色，每组字母是一条渐变（由下面几个端点颜色插值出来）：
@@ -108,163 +112,164 @@ local function define_colors()
 end
 
 --------------------------------------------------------------------------------
--- 画面
+-- 画面生成内核（无外部 upvalue，既能在主线程算首帧，也能被序列化进 uv worker 后台线程）
 --------------------------------------------------------------------------------
 local CELL = 3 -- 一个盲文字符占的字节数
-local SCENE_VERSION = 44 -- 改了下面的画法就加一，让旧缓存作废
+local SCENE_VERSION = 45 -- 改了下面的画法就加一，让旧缓存作废
 
--- 有序抖动：亮度 v（0–1）决定一片区域里亮多少个点，得到印刷网点一样的明暗过渡。
-local BAYER = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 }
-local function dither(x, y, v)
-    return v > (BAYER[(floor(y) % 4) * 4 + floor(x) % 4 + 1] + 0.5) / 16
-end
--- 平滑噪声：旋臂上一团一团的疏密由它决定。
-local function hash(i, j)
-    local n = math.sin(i * 127.1 + j * 311.7) * 43758.5453
-    return n - floor(n)
-end
-local function noise(x, y)
-    local xi, yi = floor(x), floor(y)
-    local fx, fy = x - xi, y - yi
-    fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
-    local a, b, c, d = hash(xi, yi), hash(xi + 1, yi), hash(xi, yi + 1), hash(xi + 1, yi + 1)
-    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy
-end
-local function fbm(x, y)
-    return (noise(x, y) + 0.5 * noise(2 * x + 5.2, 2 * y + 3.1) + 0.25 * noise(4 * x + 1.7, 4 * y + 9.3)) / 1.75
-end
-
--- 生成 W×H 格的画面。clear 是菜单占的区域（点坐标），星系靠近它的地方会淡出，不压到菜单。
--- spin 是星系转过的角度。返回两组等长的行：text 是盲文字符，color 是每格一个颜色字母（空格表示没有点）。
-local function generate(W, H, clear, spin)
-    local Wd, Hd = W * 2, H * 4
-
-    -- 星系的几何。长度单位 unit：原始设计里星系盘的尺度是 24、核球是 6。
-    local cx, cy = Wd * 0.65, Hd * 0.52
-    local unit = min(Hd / 80, Wd * 0.6 / 104) * 1.22
-    local TILT = 0.52 -- 盘面朝观察者倾斜：圆盘被压成椭圆
-    local ROT = -0.32 -- 椭圆的长轴从左下指向右上，左端从菜单下方伸出去
-    local PITCH = 0.36 -- 旋臂卷得有多紧
-    local SPIN = 0.9 + (spin or 0) -- 旋臂转到的相位
-    local cr, sr = math.cos(ROT), math.sin(ROT)
-    local cs, ss = math.cos(-SPIN), math.sin(-SPIN)
-
-    -- 骑在旋臂上的亮星：沿两条对数螺线撒点，位置稍微抖开。两条旋臂上的星一一对称，
-    -- 这样转半圈之后整幅画和开始时完全一样，动画可以无缝循环。
-    local bright = {}
-    for i = 1, 90 do
-        local rad = 4 + hash(i, 1.7) * 40
-        local a = math.log(rad) / PITCH + (hash(i, 4.3) - 0.5) * 0.7 + SPIN
-        for _, side in ipairs({ 1, -1 }) do
-            local u, w = math.cos(a) * rad * side, math.sin(a) * rad * TILT * side
-            local x, y = floor(cx + (u * cr - w * sr) * unit), floor(cy + (u * sr + w * cr) * unit)
-            bright[y * 4096 + x] = true
-        end
-    end
-
-    -- 点 (x, y) 的颜色字母；这个点不亮时返回 nil。
-    local function sample(x, y)
-        local dx, dy = (x - cx) / unit, (y - cy) / unit
-        local u, w = dx * cr + dy * sr, (-dx * sr + dy * cr) / TILT -- 摆正并还原成正对着看的圆盘
-        local rad = sqrt(u * u + w * w) + 0.001
-        local gu, gw = u * cs - w * ss, u * ss + w * cs -- 跟着星系一起转的坐标
-        local phase = 2 * (math.atan2(gw, gu) - math.log(rad) / PITCH)
-        local arm = (0.5 + 0.5 * math.cos(phase)) ^ 2.8 -- 两条旋臂
-        local lane = (0.5 + 0.5 * math.cos(phase + 0.9)) ^ 6 -- 旋臂内侧的暗尘埃带
-        -- 团块的疏密：正反两个方向各取一次再平均，保证转半圈后图案重合。
-        local clump = 0.5 + (fbm(gu * 0.18 + 40, gw * 0.18) + fbm(-gu * 0.18 + 40, -gw * 0.18) - 1) * 0.72
-        local bulge = math.exp(-rad / 6) * 1.4
-        local disk = math.exp(-rad / 19) * (0.1 + 1.9 * arm * (0.45 + clump)) * (1 - 0.5 * lane * min(1, rad / 8))
-        local I = min(1, bulge + disk * 1.6)
-        -- 靠近菜单的地方淡出。
-        local fade = max(0, min(1, max(x - clear.x1, y - clear.y1) / (Wd * 0.2)))
-        fade = fade * fade
-        I = I * fade
-
-        if I < 0.07 then
-            -- 太空：三种颜色的星星，少数几颗是十字形的亮星；远处飘着一点紫蓝色的星云薄雾。
-            local fx, fy = floor(x), floor(y)
-            local star = hash(fx * 1.31, fy * 2.17)
-            if star < 0.006 then
-                return star < 0.0009 and "S" or star < 0.0016 and "t" or "s"
-            end
-            if
-                hash((fx - 1) * 1.31, fy * 2.17) < 0.0003
-                or hash((fx + 1) * 1.31, fy * 2.17) < 0.0003
-                or hash(fx * 1.31, (fy - 1) * 2.17) < 0.0003
-                or hash(fx * 1.31, (fy + 1) * 2.17) < 0.0003
-            then
-                return "S"
-            end
-            local haze = fbm(x / unit * 0.022 + 3, y / unit * 0.03 + 8)
-            if haze > 0.46 and dither(x, y, (haze - 0.46) * 0.9 * fade) then
-                return haze > 0.62 and "v" or "u"
-            end
-            return nil
-        end
-        if bright[floor(y) * 4096 + floor(x)] then
-            return "S"
-        end
-        if not dither(x, y, (0.3 + I * 1.35) * min(1, fade * 1.6)) then
-            return nil
+local function worker_render(W, H, clear_x1, clear_y1, spin, tilt, rot)
+    local ctx = _G._dash_galaxy_ctx
+    if not ctx then
+        local b = require("bit")
+        local fl, sq, sin, cos, exp, log, atan2 =
+            math.floor, math.sqrt, math.sin, math.cos, math.exp, math.log, math.atan2
+        local mx, mn, ch, cat = math.max, math.min, string.char, table.concat
+        local BAYER = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 }
+        local DOT = { 0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80 }
+        local salient = { S = 3, t = 2, x = 1, y = 1, z = 2 }
+        local braille = {}
+        for bits = 0, 255 do
+            braille[bits] = ch(0xE2, 0xA0 + b.rshift(bits, 6), 0x80 + b.band(bits, 63))
         end
 
-        -- 核心：中心白热，往外变金、变棕橙；边界用抖动和旋臂的蓝色交错，不是一刀切。
-        if rad < 8 + (dither(x + 1, y + 2, 0.5) and 3 or 0) then
-            return string.char(65 + max(0, min(7, floor((1 - (rad / 11) ^ 1.6) * 8.5))))
+        local function dither(x, y, v)
+            return v > (BAYER[(fl(y) % 4) * 4 + fl(x) % 4 + 1] + 0.5) / 16
         end
-        -- 旋臂上的恒星诞生区：粉色的团块，最密的地方发白。
-        if arm > 0.6 and clump > 0.63 and rad > 10 then
-            return string.char(120 + min(2, floor((clump - 0.63) * 30)))
+        local function hash(i, j)
+            local n = sin(i * 127.1 + j * 311.7) * 43758.5453
+            return n - fl(n)
         end
-        local level = I * 1.25 + max(0, bulge / (bulge + disk + 0.001) - 0.3) * 0.4
-        -- 外缘从蓝色过渡到紫色，交界处两种颜色的点交错。
-        if rad > 30 + (dither(x + 2, y + 1, 0.5) and 9 or 0) then
-            return string.char(107 + min(5, floor(level * 3.2 * 6)))
+        local function noise(x, y)
+            local xi, yi = fl(x), fl(y)
+            local fx, fy = x - xi, y - yi
+            fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
+            local na, nb, nc, nd = hash(xi, yi), hash(xi + 1, yi), hash(xi, yi + 1), hash(xi + 1, yi + 1)
+            return na + (nb - na) * fx + (nc - na) * fy + (na - nb - nc + nd) * fx * fy
         end
-        return string.char(97 + min(9, floor(level * 10)))
-    end
+        local function fbm(x, y)
+            return (noise(x, y) + 0.5 * noise(2 * x + 5.2, 2 * y + 3.1) + 0.25 * noise(4 * x + 1.7, 4 * y + 9.3))
+                / 1.75
+        end
 
-    local braille = {}
-    for bits = 0, 255 do
-        braille[bits] = string.char(0xE2, 0xA0 + bit.rshift(bits, 6), 0x80 + bit.band(bits, 63))
-    end
-    local DOT = { 0x01, 0x08, 0x02, 0x10, 0x04, 0x20, 0x40, 0x80 } -- 盲文 8 个点的位：自上而下、先左后右
-    local salient = { S = 3, t = 2, x = 1, y = 1, z = 2 } -- 亮星和粉色的点少也优先，不被周围的蓝色冲掉
-    local text, color = {}, {}
-    local row_text, row_color, count = {}, {}, {}
-    for r = 0, H - 1 do
-        for c = 0, W - 1 do
-            local bits = 0
-            for k in pairs(count) do
-                count[k] = nil
-            end
-            for i = 0, 7 do
-                local col = sample(c * 2 + i % 2 + 0.5, r * 4 + floor(i / 2) + 0.5)
-                if col then
-                    bits = bits + DOT[i + 1]
-                    count[col] = (count[col] or 0) + 1
+        ctx = function(w_cells, h_cells, cx1, cy1, sp, tl, rt)
+            local Wd, Hd = w_cells * 2, h_cells * 4
+            local cx, cy = Wd * 0.65, Hd * 0.52
+            local unit = mn(Hd / 80, Wd * 0.6 / 104) * 1.22
+            local TILT = tl or 0.52
+            local ROT = rt or -0.32
+            local PITCH = 0.36
+            local SPIN = 0.9 + (sp or 0)
+            local cr, sr = cos(ROT), sin(ROT)
+            local cs, ss = cos(-SPIN), sin(-SPIN)
+
+            local bright = {}
+            for i = 1, 90 do
+                local rad = 4 + hash(i, 1.7) * 40
+                local a = log(rad) / PITCH + (hash(i, 4.3) - 0.5) * 0.7 + SPIN
+                for s_idx = 1, 2 do
+                    local side = s_idx == 1 and 1 or -1
+                    local u, w = cos(a) * rad * side, sin(a) * rad * TILT * side
+                    local x, y = fl(cx + (u * cr - w * sr) * unit), fl(cy + (u * sr + w * cr) * unit)
+                    if x >= 0 and x < Wd and y >= 0 and y < Hd then
+                        bright[y * 4096 + x] = true
+                    end
                 end
             end
-            -- 票数相同时取字母小的：pairs 的遍历顺序每次启动可能不同，不定下来的话，
-            -- 不同次启动算出的帧颜色对不上，转动时会闪。
-            local best, score = " ", 0
-            for col, n in pairs(count) do
-                n = n + (salient[col] or 0)
-                if n > score or (n == score and col < best) then
-                    best, score = col, n
+
+            local function sample(x, y)
+                local dx, dy = (x - cx) / unit, (y - cy) / unit
+                local u, w = dx * cr + dy * sr, (-dx * sr + dy * cr) / TILT
+                local rad = sq(u * u + w * w) + 0.001
+                local gu, gw = u * cs - w * ss, u * ss + w * cs
+                local phase = 2 * (atan2(gw, gu) - log(rad) / PITCH)
+                local arm = (0.5 + 0.5 * cos(phase)) ^ 2.8
+                local lane = (0.5 + 0.5 * cos(phase + 0.9)) ^ 6
+                local clump = 0.5 + (fbm(gu * 0.18 + 40, gw * 0.18) + fbm(-gu * 0.18 + 40, -gw * 0.18) - 1) * 0.72
+                local bulge = exp(-rad / 6) * 1.4
+                local disk = exp(-rad / 19) * (0.1 + 1.9 * arm * (0.45 + clump)) * (1 - 0.5 * lane * mn(1, rad / 8))
+                local I = mn(1, bulge + disk * 1.6)
+                local fade = mx(0, mn(1, mx(x - cx1, y - cy1) / (Wd * 0.2)))
+                fade = fade * fade
+                I = I * fade
+
+                if I < 0.07 then
+                    local fx, fy = fl(x), fl(y)
+                    local star = hash(fx * 1.31, fy * 2.17)
+                    if star < 0.006 then
+                        return star < 0.0009 and "S" or star < 0.0016 and "t" or "s"
+                    end
+                    if
+                        hash((fx - 1) * 1.31, fy * 2.17) < 0.0003
+                        or hash((fx + 1) * 1.31, fy * 2.17) < 0.0003
+                        or hash(fx * 1.31, (fy - 1) * 2.17) < 0.0003
+                        or hash(fx * 1.31, (fy + 1) * 2.17) < 0.0003
+                    then
+                        return "S"
+                    end
+                    local haze = fbm(x / unit * 0.022 + 3, y / unit * 0.03 + 8)
+                    if haze > 0.46 and dither(x, y, (haze - 0.46) * 0.9 * fade) then
+                        return haze > 0.62 and "v" or "u"
+                    end
+                    return nil
                 end
+                if bright[fl(y) * 4096 + fl(x)] then
+                    return "S"
+                end
+                if not dither(x, y, (0.3 + I * 1.35) * mn(1, fade * 1.6)) then
+                    return nil
+                end
+                if rad < 8 + (dither(x + 1, y + 2, 0.5) and 3 or 0) then
+                    return ch(65 + mx(0, mn(7, fl((1 - (rad / 11) ^ 1.6) * 8.5))))
+                end
+                if arm > 0.6 and clump > 0.63 and rad > 10 then
+                    return ch(120 + mn(2, fl((clump - 0.63) * 30)))
+                end
+                local level = I * 1.25 + mx(0, bulge / (bulge + disk + 0.001) - 0.3) * 0.4
+                if rad > 30 + (dither(x + 2, y + 1, 0.5) and 9 or 0) then
+                    return ch(107 + mn(5, fl(level * 3.2 * 6)))
+                end
+                return ch(97 + mn(9, fl(level * 10)))
             end
-            row_text[c + 1], row_color[c + 1] = braille[bits], best
+
+            local text, color = {}, {}
+            local row_text, row_color, count = {}, {}, {}
+            for r = 0, h_cells - 1 do
+                for c = 0, w_cells - 1 do
+                    local bits = 0
+                    for k in pairs(count) do
+                        count[k] = nil
+                    end
+                    for i = 0, 7 do
+                        local col = sample(c * 2 + i % 2 + 0.5, r * 4 + fl(i / 2) + 0.5)
+                        if col then
+                            bits = bits + DOT[i + 1]
+                            count[col] = (count[col] or 0) + 1
+                        end
+                    end
+                    local best, score = " ", 0
+                    for col, n in pairs(count) do
+                        n = n + (salient[col] or 0)
+                        if n > score or (n == score and col < best) then
+                            best, score = col, n
+                        end
+                    end
+                    row_text[c + 1], row_color[c + 1] = braille[bits], best
+                end
+                text[r + 1] = cat(row_text, "", 1, w_cells)
+                color[r + 1] = cat(row_color, "", 1, w_cells)
+            end
+            return cat(text, "\n"), cat(color, "\n")
         end
-        text[r + 1], color[r + 1] = table.concat(row_text, "", 1, W), table.concat(row_color, "", 1, W)
+        _G._dash_galaxy_ctx = ctx
     end
-    return text, color
+    return ctx(W, H, clear_x1, clear_y1, spin, tilt, rot)
 end
 
--- 画面按「窗口大小 + 菜单位置」缓存在一个文件里：第一次（或窗口大小变了）现算，之后直接读。
+-- 首帧按「窗口大小 + 菜单位置」缓存在一个小文件里：第一次（或窗口大小变了）现算，之后秒开直读。
 local cache_path = vim.fn.stdpath("cache") .. "/dashboard-scene.txt"
-local function scene(W, H, clear)
+local legacy_frames_path = vim.fn.stdpath("cache") .. "/dashboard-frames.txt"
+
+local function initial_scene(W, H, clear)
     local key = ("v%d %d %d %d %d"):format(SCENE_VERSION, W, H, clear.x1, clear.y1)
     local file = io.open(cache_path)
     if file then
@@ -274,60 +279,13 @@ local function scene(W, H, clear)
             return vim.list_slice(cached, 1, H), vim.list_slice(cached, H + 1, H * 2)
         end
     end
-    local text, color = generate(W, H, clear)
+    local text_blob, color_blob = worker_render(W, H, clear.x1, clear.y1, 0, BASE_TILT, BASE_ROT)
     file = io.open(cache_path, "w")
     if file then
-        file:write(key, "\n", table.concat(text, "\n"), "\n", table.concat(color, "\n"), "\n")
+        file:write(key, "\n", text_blob, "\n", color_blob, "\n")
         file:close()
     end
-    return text, color
-end
-
--- 动画的各帧：第 index 帧（0 起）是星系多转了 index / FRAMES 个半圈的样子。
--- 帧按顺序生成，生成一帧就追加进缓存文件；下次打开同样大小的窗口时整个文件读进来，不用再算。
-local frames_path = vim.fn.stdpath("cache") .. "/dashboard-frames.txt"
-local frames = { key = nil, list = {}, count = 0 }
-local function frame(index, W, H, clear)
-    local key = ("v%d %d %d %d %d %d"):format(SCENE_VERSION, W, H, clear.x1, clear.y1, FRAMES)
-    if frames.key ~= key then
-        frames = { key = key, list = {}, count = 0 }
-        local file = io.open(frames_path)
-        local cached = file and file:read("*l") == key and vim.split(file:read("*a"), "\n", { plain = true })
-        if file then
-            file:close()
-        end
-        -- 行数必须正好是整数帧（末尾多一个空串），否则文件写坏了（比如两个 nvim 同时在写），整个重来。
-        if cached and (#cached - 1) % (H * 2) == 0 then
-            for i = 0, (#cached - 1) / (H * 2) - 1 do
-                local base = i * H * 2
-                local text = vim.list_slice(cached, base + 1, base + H)
-                local color = vim.list_slice(cached, base + H + 1, base + H * 2)
-                frames.list[i] = { text, color }
-                frames.count = i + 1
-            end
-        else
-            file = io.open(frames_path, "w")
-            if file then
-                file:write(key, "\n")
-                file:close()
-            end
-        end
-    end
-    local found = frames.list[index]
-    if not found then
-        local text, color = generate(W, H, clear, math.pi * index / FRAMES)
-        found = { text, color }
-        frames.list[index] = found
-        if index == frames.count then -- 只按顺序追加，文件里的帧才不会乱
-            local file = io.open(frames_path, "a")
-            if file then
-                file:write(table.concat(text, "\n"), "\n", table.concat(color, "\n"), "\n")
-                file:close()
-                frames.count = index + 1
-            end
-        end
-    end
-    return found[1], found[2]
+    return vim.split(text_blob, "\n", { plain = true }), vim.split(color_blob, "\n", { plain = true })
 end
 
 --------------------------------------------------------------------------------
@@ -335,7 +293,22 @@ end
 --------------------------------------------------------------------------------
 local ns = api.nvim_create_namespace("config.dashboard")
 -- marks[行号（0 起）] = { { 起始列, 结束列, 高亮组 }, … }：每一行要上的颜色。
-local state = { buf = nil, rows = {}, marks = {}, label_col = 0, startup_ms = nil, menu = nil, paused = false }
+local state = {
+    buf = nil,
+    rows = {},
+    marks = {},
+    label_col = 0,
+    startup_ms = nil,
+    menu = nil,
+    paused = false,
+    rendering = false,
+    spin = 0,
+    boost = 0,
+    tilt = BASE_TILT,
+    rot = BASE_ROT,
+    target_tilt = BASE_TILT,
+    target_rot = BASE_ROT,
+}
 
 -- 颜色在重绘时才挂到屏幕上看得见的行（临时标记），不在缓冲区里存成持久标记：
 -- 一帧画面有约 2000 段颜色，每帧删了再建一遍要 5 ms，这样做几乎不花时间。
@@ -365,7 +338,6 @@ end
 -- 菜单的各行：每行是若干段 { 文字, 高亮 }。返回行的列表和每个菜单项所在的行号。
 local function menu_lines(spaced)
     local where = vim.fn.fnamemodify(vim.fn.getcwd(), ":~")
-    -- 路径太长时把中间的目录缩写成首字母，保证不超出菜单宽度。
     if width(where) > MENU_WIDTH - 12 then
         where = vim.fn.pathshorten(where)
     end
@@ -380,7 +352,7 @@ local function menu_lines(spaced)
     -- info = false：只数个数，不去查每个插件的 git 信息（那样要几十毫秒）。
     local plugins = #vim.pack.get(nil, { info = false })
     local version = ("v%d.%d.%d"):format(v.major, v.minor, v.patch)
-    local stats = ("%d plugins · %.0f ms · %s"):format(plugins, state.startup_ms or 0, version)
+    local stats = ("%d plugins · %.1f ms · %s"):format(plugins, state.startup_ms or 0, version)
 
     local lines, item_rows = {}, {}
     local function push(...)
@@ -402,41 +374,25 @@ local function menu_lines(spaced)
     return lines, item_rows
 end
 
--- 画出启动页。index 为空时是打开或窗口变化后的完整重画；动画的每一帧传帧号，只换画面，菜单的文字沿用。
-local function render(index)
-    local buf = state.buf
-    if not buf then
-        return
-    end
-    local win = vim.fn.bufwinid(buf)
-    if win == -1 then
-        return
-    end
-    local W, H = api.nvim_win_get_width(win), api.nvim_win_get_height(win)
+local function layout_metrics(W, H)
     local with_scene = W >= MIN_WIDTH and H >= MIN_HEIGHT
-    if index and not with_scene then
-        return
-    end
-    if not index or not state.menu then
+    if not state.menu then
         state.menu = { menu_lines(H >= 36) }
         define_colors()
     end
     local lines, item_rows = state.menu[1], state.menu[2]
-
-    -- 有星系时菜单在左上方；没有时居中。
     local left = with_scene and max(6, floor(W * 0.07)) or max(0, floor((W - MENU_WIDTH) / 2))
     local top = with_scene and max(3, floor(H * 0.12)) or max(0, floor((H - #lines) / 2))
+    local clear = { x1 = (left + MENU_WIDTH) * 2 + 6, y1 = (top + #lines) * 4 }
+    return with_scene, lines, item_rows, left, top, clear
+end
 
-    local text, color
-    if with_scene then
-        local clear = { x1 = (left + MENU_WIDTH) * 2 + 6, y1 = (top + #lines) * 4 }
-        if index then
-            text, color = frame(index, W, H, clear)
-        else
-            text, color = scene(W, H, clear)
-        end
+-- 将给定的盲文行与颜色行合成进启动页缓冲区。
+local function paint(W, H, lines, item_rows, left, top, text, color)
+    local buf = state.buf
+    if not (buf and api.nvim_buf_is_valid(buf)) then
+        return
     end
-
     local out, marks = {}, {}
     state.rows = {}
     for r = 1, H do
@@ -444,7 +400,6 @@ local function render(index)
         local art, colors = text and text[r], color and color[r]
         local str, pos, row_marks = "", 0, {}
         marks[r - 1] = row_marks
-        -- 把画面的第 a..b 格接到这一行后面，并按颜色分段上色。
         local function add_art(a, b)
             if not art or b < a then
                 if not art then
@@ -466,7 +421,6 @@ local function render(index)
         end
 
         if segments then
-            -- 菜单所在的行：画面在菜单两侧，菜单这一段是纯文字。
             add_art(1, left)
             pos = #str
             local cells = 0
@@ -497,7 +451,27 @@ local function render(index)
     vim.bo[buf].modifiable = false
 end
 
--- 光标只停在菜单项上。
+-- 打开或窗口变化后的完整同步重画。
+local function render_initial()
+    local buf = state.buf
+    if not buf then
+        return
+    end
+    local win = vim.fn.bufwinid(buf)
+    if win == -1 then
+        return
+    end
+    state.menu = nil
+    local W, H = api.nvim_win_get_width(win), api.nvim_win_get_height(win)
+    local with_scene, lines, item_rows, left, top, clear = layout_metrics(W, H)
+    local text, color
+    if with_scene then
+        text, color = initial_scene(W, H, clear)
+    end
+    paint(W, H, lines, item_rows, left, top, text, color)
+end
+
+-- 光标只停在菜单项上；切换菜单项时联动调整星系盘面的目标视差倾角。
 local function current_item()
     local row = api.nvim_win_get_cursor(0)[1]
     local best, distance = 1, math.huge
@@ -509,16 +483,58 @@ local function current_item()
     return best
 end
 
+local function update_parallax(index)
+    local norm = ((index - 1) / max(1, #items - 1)) - 0.5 -- -0.5 .. +0.5
+    state.target_tilt = BASE_TILT + norm * 0.11
+    state.target_rot = BASE_ROT - norm * 0.07
+end
+
 local function goto_item(index)
     index = max(1, min(#items, index))
+    update_parallax(index)
     if state.rows[index] then
         api.nvim_win_set_cursor(0, { state.rows[index], state.label_col })
     end
 end
 
--- 动画：一个定时器按顺序换帧。只在启动页是当前窗口、处于普通模式、终端有焦点时才画，
--- 其余时候（打开了搜索、在输命令、切到别的程序）什么都不做；启动页关掉时定时器随之销毁。
+-- 后台多线程动画：worker 算完一帧后切回主线程贴图；若上一帧尚未算完则自动跳帧不堆积。
 local timer
+local pending_frame
+local work = vim.uv.new_work(worker_render, function(text_blob, color_blob)
+    pending_frame = { text_blob, color_blob }
+    vim.schedule(function()
+        state.rendering = false
+        local frame_data = pending_frame
+        pending_frame = nil
+        local buf = state.buf
+        if not (frame_data and timer and buf and api.nvim_buf_is_valid(buf)) then
+            return
+        end
+        if state.paused or api.nvim_get_current_buf() ~= buf or api.nvim_get_mode().mode ~= "n" then
+            return
+        end
+        local win = vim.fn.bufwinid(buf)
+        if win == -1 then
+            return
+        end
+        local W, H = api.nvim_win_get_width(win), api.nvim_win_get_height(win)
+        local with_scene, lines, item_rows, left, top = layout_metrics(W, H)
+        if not with_scene then
+            return
+        end
+        local text = vim.split(frame_data[1], "\n", { plain = true })
+        local color = vim.split(frame_data[2], "\n", { plain = true })
+        if #text ~= H or #color ~= H then
+            return
+        end
+        local item = current_item()
+        paint(W, H, lines, item_rows, left, top, text, color)
+        if state.rows[item] then
+            api.nvim_win_set_cursor(0, { state.rows[item], state.label_col })
+        end
+    end)
+end)
+
 local function stop_animation()
     if timer then
         timer:stop()
@@ -526,14 +542,14 @@ local function stop_animation()
         timer = nil
     end
 end
+
 local function start_animation()
     if not ANIMATE or timer then
         return
     end
-    local index = -1 -- 第一次换帧画第 0 帧，让它也进缓存文件
     timer = assert(vim.uv.new_timer())
     timer:start(
-        600,
+        250,
         floor(1000 / FPS),
         vim.schedule_wrap(function()
             local buf = state.buf
@@ -543,18 +559,37 @@ local function start_animation()
             if not (buf and api.nvim_buf_is_valid(buf)) then
                 return stop_animation()
             end
-            if state.paused or api.nvim_get_current_buf() ~= buf or api.nvim_get_mode().mode ~= "n" then
+            if state.rendering or state.paused or api.nvim_get_current_buf() ~= buf or api.nvim_get_mode().mode ~= "n" then
                 return
             end
-            index = (index + 1) % FRAMES
-            local item = current_item()
-            render(index)
-            goto_item(item)
+            local win = vim.fn.bufwinid(buf)
+            if win == -1 then
+                return
+            end
+            local W, H = api.nvim_win_get_width(win), api.nvim_win_get_height(win)
+            local with_scene, _, _, _, _, clear = layout_metrics(W, H)
+            if not with_scene then
+                return
+            end
+            -- 推进相位（双旋臂对称，转 π 弧度正好循环）与阻尼视差。
+            state.spin = (state.spin + BASE_SPEED + state.boost) % math.pi
+            state.boost = state.boost * 0.90
+            if state.boost < 0.0002 then
+                state.boost = 0
+            end
+            state.tilt = state.tilt + (state.target_tilt - state.tilt) * 0.22
+            state.rot = state.rot + (state.target_rot - state.rot) * 0.22
+
+            state.rendering = true
+            work:queue(W, H, clear.x1, clear.y1, state.spin, state.tilt, state.rot)
         end)
     )
 end
 
 local function open()
+    -- 顺手清理旧版遗留的多帧大缓存文件（如果存在）。
+    pcall(os.remove, legacy_frames_path)
+
     local buf = api.nvim_get_current_buf()
     state.buf = buf
     state.startup_ms = state.startup_ms or (vim.uv.hrtime() - vim.g.config_start) / 1e6
@@ -575,7 +610,7 @@ local function open()
         vim.wo[0][0][name] = value
     end
 
-    render()
+    render_initial()
     goto_item(1)
 
     local function nmap(lhs, rhs)
@@ -584,6 +619,10 @@ local function open()
     for _, item in ipairs(items) do
         nmap(item.key, item.action)
     end
+    -- 隐藏彩蛋：按 w 给星系注入一次曲速角动量脉冲。
+    nmap("w", function()
+        state.boost = min(0.32, state.boost + 0.16)
+    end)
     nmap("<CR>", function()
         items[current_item()].action()
     end)
@@ -610,7 +649,7 @@ local function open()
                 return
             end
             local index = api.nvim_get_current_buf() == buf and current_item() or 1
-            render()
+            render_initial()
             if api.nvim_get_current_buf() == buf then
                 goto_item(index)
             end
