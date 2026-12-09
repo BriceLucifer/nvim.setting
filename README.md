@@ -1,13 +1,15 @@
 # nvim.setting
 
-一套给 **Neovim 0.12+** 的个人配置：25 个插件，每个只做一件事，没有打包型插件；全部配置是 12 个 Lua 文件。
+一套给 **Neovim 0.12+** 的个人配置：28 个插件，每个只做一件事，没有打包型插件；全部配置是 12 个 Lua 文件。
 
 - **没有下巴**：没有状态栏、没有命令行那一行、没有标签栏，屏幕上下都是代码。
 - **全浮动**：状态信息在每个窗口右上角的胶囊里；按 `:` 时命令行在屏幕中上方浮出；通知是右上角的小卡片；普通消息在右下角出现几秒后消失；终端、搜索、LSP 多目标跳转和按键提示全都是无底色圆角浮窗。
 - **Catppuccin 配色**：只用 Mocha，所有浮窗、表格、分隔线统一采用极简细线与圆角，代码区不铺整行横条。
 - **手写而不是插件**：启动页（后台线程实时转动的视差星系）、通知卡片（带盲文旋转与八分格亚像素进度条）、圆角浮窗终端与 REPL 投喂、行号列（带零宽度诊断染色）、输入框、关闭文件、窗口放大，都是配置里的 Lua。
 - **Doom Emacs 式的工作流**：空格键 + 按键提示；切换项目（`<leader>pp`）、一个标签页一个工作区、退出时自动保存会话下次一键恢复、Magit 式的 Git 面板（`<leader>gg`）。对照表见[和 Doom Emacs 对照](#和-doom-emacs-对照)。
-- **快**：热启动约 25 ms。第一屏只同步加载配色、胶囊、图标、命令行、oil 和 treesitter 6 个插件，其余 19 个在第一屏画出来之后才加载；项目根与文件名查重带事件缓存；超过 1 MB 的文件自动关掉语法树，打开和移动不卡。
+- **快**：热启动约 25 ms。第一屏只同步加载配色、胶囊、图标、命令行、oil 和 treesitter 6 个插件，其余 22 个在第一屏画出来之后才加载；项目根与文件名查重带事件缓存；超过 1 MB 的文件自动关掉语法树，打开和移动不卡。
+
+[安装](#安装) · [最常用的键](#最常用的键) · [界面](#界面) · [全部快捷键](#全部快捷键) · [文件结构](#文件结构) · [插件](#插件) · [和 Doom Emacs 对照](#和-doom-emacs-对照) · [日常维护](#日常维护) · [出了问题](#出了问题)
 
 ## 安装
 
@@ -56,7 +58,7 @@ nvim
 
 **4. 语言服务路径**
 
-`code.lua` 里 OCaml（`ocamllsp`）会自动跟随 `~/.opam/config` 的当前 switch 或项目本地的 `_opam`，Haskell（`hls`）会自动从 `~/.ghcup` 里定位最新版，升级后不用手改版本号；其余服务使用 Homebrew / 系统绝对路径，找不到的会自动跳过，不报错。
+`code.lua` 里 OCaml（`ocamllsp`）会自动跟随 `~/.opam/config` 的当前 switch 或项目本地的 `_opam`，Haskell（`hls`）会自动从 `~/.ghcup` 里定位最新版，升级后不用手改版本号；其余服务优先直取 macOS（Apple Silicon `/opt/homebrew`）固定路径以省掉启动扫 `PATH`，找不到时自动回退到 `PATH` 里的同名可执行文件，仍未安装的自动跳过不报错。
 
 ## 最常用的键
 
@@ -74,16 +76,23 @@ nvim
 | `s` + 几个字符 | 跳到屏幕上任意位置 |
 | `Ctrl-n` | 在下一个相同词处加一个光标（多光标同时编辑，`Esc` 退出） |
 | `gS` | 把一行语法结构（参数、结构体、记录、数组）拆成多行，或合回一行 |
+| `gcc` / `gc` | 注释当前行 / 选区（自动识别 Markdown 代码块等内嵌语言与块注释） |
+| `Ctrl-a` / `Ctrl-x` | 递增 / 递减数字、日期、版本号，或翻转 `true/false`、`&&/||`、`Some/None`、`Ok/Err`、待办复选框 |
 | `gd` / `K` / `grn` / `gra` | 跳到定义 / 看文档 / 重命名 / 代码操作带预览（需要 LSP） |
 | `ysiw"` / `cs"'` / `ds"` | 给单词加引号 / 把 `"` 换成 `'` / 去掉引号 |
 | `<leader>sv` / `<leader>sh` | 左右分屏 / 上下分屏 |
 | `Ctrl-h` `j` `k` `l` | 在窗口之间移动（终端分屏内也可直接 `Ctrl-h/j/k` 切走） |
-| `]c` / `[c`、`<leader>gp` | 跳到下一处 / 上一处 Git 修改、预览修改 |
+| `]c` / `[c`、`]e` / `[e` | 跳到下一处 / 上一处 Git 修改、下一个 / 上一个编译错误 |
 | `<leader>w` / `<leader>q` / `<leader>Q` | 保存 / 关当前窗口 / 整套退出（保留所有分屏布局存入会话） |
 | `<leader>n` / `<leader>N` | 翻看通知历史 / 消息历史 |
-| `<leader>u` | 撤销历史树，可以回到任意一次修改 |
+| `<leader>u` | 撤销历史树，可以回到任意一次修改（树内按 `q` 关闭） |
 | `<leader>fk` | 忘了按键时搜索所有快捷键 |
 | `<leader>?` | 只看当前文件独有的专属按键（LSP、`.ml ⇄ .mli`、Typst 预览、REPL、oil、quickfix 等） |
+
+**三条高频组合技**：
+1. **跨文件原地重构**：`<leader>/` 搜项目文字 → `Tab` 勾选几处（或 `Ctrl-q` 全选）送进 `quicker` 列表 → 直接用多光标或 `:s` 改列表里的代码行 → `:w` 一次性写回所有源文件。
+2. **边写边投喂求值**：在 OCaml / Haskell / Python / Lua 文件里按 `<leader>rs`，把光标所在的顶层定义（或选区）送进后台浮窗 REPL 求值，光标留在原代码窗口继续写。
+3. **行级暂存与阶梯编号**：选中几行代码按 `<leader>gs` 只暂存这几行；多行选中序号后按 `g` 再按 `Ctrl-a` 一键生成 `1, 2, 3…` 阶梯递增序列。
 
 ### 忘了按键、想查手册
 
@@ -120,7 +129,7 @@ nvim
 
 **消息**：`:echo`、`:w` 之类的提示出现在右下角，几秒后消失。命令的输出（`:!ls`、`:ls`、`:marks`、`<leader>n` 通知历史）进可以翻页的窗口，看完按 `q` 关闭；其他输出太长时（比如 `:map`）也会展开成这样的窗口。
 
-**启动页**：不带文件打开 nvim 时出现，一个盲文点阵绘成的倾斜旋涡星系，菜单在左上方。按菜单项右边的字母直接执行，或 `j` / `k` 移动后按 `Enter`。菜单和 Doom 的启动页对应：`r` 最近文件、`s` 恢复上次会话、`p` 打开项目。
+**启动页**：不带文件打开 nvim 时出现，一个盲文点阵绘成的倾斜旋涡星系，菜单在左上方。按菜单项右边的字母直接执行，或 `j` / `k` 移动后按 `Enter`。完整按键：`e` 新建空文件 · `f` 找文件 · `r` 最近文件 · `s` 恢复上次会话 · `p` 打开项目 · `g` 全文搜索 · `-` 文件管理 · `c` 搜索 nvim 配置 · `u` 更新插件 · `q` 退出。
 
 - 第一帧缓存在 `~/.cache/nvim/dashboard-scene.txt`，打开时直读秒出；随后的旋转动画通过 `vim.uv.new_work` 交给独立后台线程以 20 FPS 实时计算，主线程零卡顿，也不在磁盘上存多帧大文件。
 - `j` / `k` 切换菜单时星系盘面会产生阻尼视差倾斜；按 `w` 给星系注入一次加速旋转脉冲。输命令、终端失去焦点时自动停表，离开启动页后不占 CPU。
@@ -148,7 +157,7 @@ nvim
 | `<leader>f` | 查找 | `f` 文件 · `g` 文字 · `w` 光标下的词 · `b` 已打开的文件 · `r` 最近文件 · `l` 上次的搜索 · `q` 可编辑列表（quickfix）· `z` 常去的目录 · `h` 帮助 · `k` 快捷键 · `c` 命令 · `R` 搜索替换（`g`/`w`/`R` 均支持选中后直接按） |
 | `<leader>p` | 项目 | `p` 切换项目 · `f` 项目内找文件 · `F` 在别的项目里找文件 · `r` 项目内最近文件 · `t` 项目里的 TODO · `a` 添加 · `d` 移除 · `k` 关闭项目内的文件 |
 | `<leader>t` | 工作区 / 会话 | `t` 切换工作区 · `n` 新建 · `c` 关闭 · `o` 只留当前 · `l` 恢复上次会话 · `L` 选一个会话恢复 · `s` 保存会话 · `S` 会话另存为 |
-| `<leader>g` | Git | `g` Git 面板 · `c` 提交 · `l` 提交历史 · `L` 这个文件的提交历史 · `F` 拉取远端 · `D` 并排看全部改动 · `T` 文件时间机器 · `p` / `i` 预览这一处修改 · `s` / `S` 暂存这一处 / 整个文件 · `U` 取消暂存整个文件 · `r` / `R` 还原这一处 / 整个文件 · `b` / `B` 行 / 文件的作者 · `t` 开关行尾作者 · `d` 对比这个文件 |
+| `<leader>g` | Git | `g` Git 面板 · `c` 提交 · `l` 提交历史 · `L` 这个文件的提交历史 · `F` 拉取远端 · `D` 并排看全部改动 · `T` 文件时间机器 · `p` / `i` 预览这一处修改 · `s` / `S` 暂存这一处（选中后为选中行）/ 整个文件 · `U` 取消暂存整个文件 · `r` / `R` 还原这一处（选中后为选中行）/ 整个文件 · `b` / `B` 行 / 文件的作者 · `t` 开关行尾作者 · `d` 对比这个文件 |
 | `<leader>s` | 窗口 | `v` 左右分屏 · `h` 上下分屏 · `c` 关闭 · `o` 只留当前 · `e` 均分 · `x` 交换分屏 · `z` 放大 / 恢复 · `H` `J` `K` `L` 挪分隔线 |
 | `<leader>b` | 缓冲区 | `b` 交替文件（同 `<BS>`）· `d` 关闭当前文件 · `o` 关闭其他文件 |
 | `<leader>l` | LSP | `f` 格式化（无 LSP 也可用，支持选区）· `t` 开关 LSP；挂上服务后多出：`a` 代码操作 · `n` 重命名 · `r` 引用 · `i` 实现 · `y` 类型定义 · `h` 内联提示 · `e` 本行诊断 · `d` / `D` 文件 / 项目诊断 · `s` / `S` 文件 / 项目符号 · `o` 切换实现与接口（OCaml / C++ 专属）· `p` 实时预览（Typst 专属） |
@@ -167,15 +176,17 @@ nvim
 | `s` / `S` | 屏幕内跳转 / 按代码结构选中 |
 | `Ctrl-n` | 在下一个相同单词（或选区）处添加光标 |
 | `gS` | 单行 ⇄ 多行语法结构一键拆开或合并 |
-| `]c` `[c` · `]d` `[d` | 下 / 上一处 Git 修改 · 下 / 上一个诊断 |
+| `gcc` / `gc` | 注释当前行 / 选区或动作范围（支持内嵌语言与块注释） |
+| `Ctrl-a` / `Ctrl-x` | 语义递增 / 递减（数字、日期、版本号、布尔、逻辑符、`Some/None`、`Ok/Err`、复选框；选区 `g Ctrl-a` 阶梯递增） |
+| `]c` `[c` · `]d` `[d` · `]e` `[e` | 下 / 上一处 Git 修改 · 下 / 上一个诊断 · 下 / 上一个错误 |
 | `]b` `[b` · `]t` `[t` | 下 / 上一个打开的文件 · 下 / 上一个工作区（标签页）；`2gt` 直接去第 2 个 |
-| `]f` `[f` `]F` `[F` · `]k` `[k` | 函数开头 / 结尾 · 类 |
+| `]f` `[f` `]F` `[F` · `]k` `[k` `]K` `[K` | 函数开头 / 结尾 · 类开头 / 结尾 |
 | `]a` `[a` · `]i` `[i` | 下 / 上一个函数参数 · 缩进作用域的顶部 / 底部 |
 | `Ctrl-h` `j` `k` `l` | 在窗口之间移动（终端分屏内也支持 `Ctrl-h/j/k`） |
 | `gd` `gD` `K` `grn` `gra` `grr` `gri` `grt` | 定义、声明、文档、重命名、代码操作、引用、实现、类型定义（需要 LSP，全部浮窗化） |
 | `ys` `cs` `ds` | 加 / 换 / 删包围符号 |
 | `af` `if` `ac` `aa` `al` `ai` `aI` `iI` `ih` | 文本对象：函数、类、参数、循环、条件、缩进块、Git 修改块 |
-| `x` · `p`（选中后） | 单字符删除、覆盖粘贴选区（均不污染系统剪贴板） |
+| `x` · `p` / `P`（选中后） | 单字符删除、覆盖粘贴选区（均不污染系统剪贴板；大写 `P` 为覆盖并把旧文本换进剪贴板） |
 | `J` / `K`（选中后） | 上下移动选中的行 |
 | `Esc` · `Esc` `Esc`（终端里） | 清除搜索高亮（多光标时为收回多光标）· 退出终端输入模式 |
 
@@ -206,11 +217,11 @@ nvim
 | `<leader>fr` | 最近打开过的文件 |
 | `<leader>fl` | 回到上一次搜索的结果 |
 | `<leader>fq` | 打开 / 关闭可编辑的 quickfix 列表 |
-| `<leader>fz` | 用 zoxide 跳到常去的目录（也可以 `:Z 关键词`） |
+| `<leader>fz` | 用 zoxide 跳到常去的目录（也可以 `:Z 关键词` 切换当前工作区的目录） |
 | `<leader>fh` / `<leader>fk` / `<leader>fc` | 搜索帮助文档 / 快捷键 / 命令 |
 | `<leader>fR` | 批量搜索替换面板（选中后按直接替换选区） |
 
-搜索窗口是 Telescope 的版式，底下跑的是 fzf。窗口里 `Ctrl-d` / `Ctrl-u` 滚动预览，`Ctrl-v` / `Ctrl-x` / `Ctrl-t` 在左右分屏 / 上下分屏 / 新标签页里打开，`Ctrl-q` 把结果送进 quickfix。**例外**：已打开文件的列表（`<leader><leader>`）里，`Ctrl-d` 是关闭选中的文件。
+搜索窗口是 Telescope 的版式，底下跑的是 fzf。窗口里 `Ctrl-d` / `Ctrl-u` 滚动预览，`Ctrl-v` / `Ctrl-x` / `Ctrl-t` 在左右分屏 / 上下分屏 / 新标签页里打开，`Ctrl-q` 把全部结果送进 quickfix（也可以用 `Tab` 勾选特定几条后按 `Enter` 或 `Alt-q` 局部送入）。**例外**：已打开文件的列表（`<leader><leader>`）里，`Ctrl-d` 是关闭选中的文件。
 
 **可编辑 Quickfix**：把搜索结果 `Ctrl-q` 送进列表后，它就像 `oil` 一样是一个可以直接改字的缓冲区——用宏、多光标或 `:s` 直接修改里面的代码行，**`:w` 保存就会一次性写回跨项目的全部源文件**。在列表里按 `>` / `<` 还能原地展开或收起每处结果上下的上下文代码。
 
@@ -232,7 +243,7 @@ nvim
 | `<leader>tn` / `<leader>tc` / `<leader>to` | 新建 / 关闭 / 只留当前标签页（工作区） |
 | `]t` / `[t` | 下一个 / 上一个标签页 |
 | `Ctrl-/` | 在屏幕中央弹出 / 隐藏圆角浮窗终端（普通模式与终端模式内皆可） |
-| `<leader>rr` / `<leader>rs` / `<leader>rf` | 在 OCaml（`utop`）/ Haskell（`ghci`）/ Python / Lua 文件里开关 REPL 浮窗、投喂当前定义或选区、投喂整个文件 |
+| `<leader>rr` / `<leader>rs` / `<leader>rf` | 在 OCaml（`.ml`/`.mli` 共用 `utop`）/ Haskell（`ghci`）/ Python / Lua 文件里开关 REPL 浮窗、投喂当前定义或选区、投喂整个文件（浮窗内普通模式按 `q` 或 `<leader>rr` 收起） |
 
 ### 项目、工作区、会话
 
@@ -264,8 +275,8 @@ nvim
 | --- | --- |
 | `]c` / `[c` | 跳到下一处 / 上一处修改 |
 | `<leader>gp` / `<leader>gi` | 预览这一处修改：小窗里看 / 直接在代码里看（删掉的旧代码插在原位置） |
-| `<leader>gs` / `<leader>gS` | 暂存这一处 / 整个文件 |
-| `<leader>gr` | 还原这一处修改（丢掉改动） |
+| `<leader>gs` / `<leader>gS` | 暂存这一处（可视模式只暂存选中的行）/ 整个文件 |
+| `<leader>gr` | 还原这一处修改（可视模式只还原选中的行，丢掉改动） |
 | `<leader>gb` / `<leader>gB` | 这一行 / 整个文件每一行是谁改的 |
 | `<leader>gt` | 开关行尾作者：光标所在行末尾灰字显示作者、时间、提交说明 |
 | `<leader>gd` | 并排对比这个文件还没暂存的改动 |
@@ -318,6 +329,9 @@ nvim
 | `/` `?` 搜索时的字母 | 每个匹配项旁边标着字母，按它直接跳过去；嫌吵时搜索中按 `Ctrl-s` 关掉 |
 | `S`（选中后用 `R`） | 按代码结构选中一块 |
 | `gS` | 单行 ⇄ 多行语法结构一键拆开或合并 |
+| `gcc` / `gc` | 注释当前行 / 选区（自动识别内嵌语言与块注释） |
+| `Ctrl-a` / `Ctrl-x` | 递增 / 递减数字、十六进制、日期、版本号，或翻转 `true/false`、`&&/||`、`Some/None`、`Ok/Err`、复选框 |
+| `g Ctrl-a` / `g Ctrl-x`（选中多行后） | 把选区每行依次生成阶梯递增 / 递减序列 |
 | `Ctrl-n` / `<leader>mn` / `<leader>ma` | 在下一个匹配处加光标 / 所有匹配处加光标 |
 | `<leader>mj` / `<leader>mk` / `<leader>mv` | 在下 / 上一行加光标 / 把可视选区每行拆成一个光标 |
 | 多光标激活时：`←` `→` / `Ctrl-s` / `Ctrl-x` / `Esc` | 切换主光标 / 跳过匹配 / 删掉当前光标 / 退出多光标（胶囊实时显示光标数） |
@@ -330,8 +344,8 @@ nvim
 | `Ctrl-d` / `Ctrl-u` | 平滑翻半页 |
 | `<` / `>`（选中后） | 缩进，选区不丢 |
 | `J` / `K`（选中后） | 把选中的几行下移 / 上移 |
-| `x` · `p`（选中后） | 单字符删除、粘贴覆盖选区，均不污染系统剪贴板 |
-| `<leader>u` | 打开 / 关闭撤销历史树 |
+| `x` · `p` / `P`（选中后） | 单字符删除、粘贴覆盖选区，均不污染系统剪贴板（大写 `P` 为覆盖并把被替换文本换进剪贴板） |
+| `<leader>u` | 打开 / 关闭撤销历史树（树内按 `q` 也可直接关闭） |
 | `Esc` | 清除搜索高亮 |
 | `Esc` `Esc`（终端里） | 退出终端模式，回到普通模式（单按一次 `Esc` 留给终端里的程序） |
 
@@ -350,14 +364,14 @@ nvim
 | `ai` / `ii` | 条件语句 |
 | `aI` / `iI` | 当前缩进作用域（含上下边界 / 仅内部） |
 | `]f` `[f` `]F` `[F` | 下 / 上一个函数的开头、结尾 |
-| `]k` / `[k` | 下 / 上一个类 |
+| `]k` `[k` `]K` `[K` | 下 / 上一个类的开头、结尾 |
 | `]a` / `[a` | 下 / 上一个参数 |
 | `]i` / `[i` | 当前缩进作用域的底部 / 顶部 |
 | `<leader>an` / `<leader>ap` | 当前参数与下一个 / 上一个交换 |
 
 ### 补全（blink.cmp）
 
-打字时自动弹出，默认不选中任何一项，不理它继续打字就不受影响。按 `:` 时的命令补全也是它。
+打字时自动弹出（带行内灰字预览），默认不选中任何一项，不理它继续打字就不受影响；内置接入 `friendly-snippets` 多语言常用片段。按 `:` 时的浮动命令行补全也是它（命令行里直接按 **`Tab` / `Shift-Tab`** 触发与切换补全项）。
 
 | 按键 | 作用 |
 | --- | --- |
@@ -382,7 +396,7 @@ LSP 按键只在挂上语言服务的文件里生效（`<leader>lf` 格式化全
 | `grn` / `gra`（或 `<leader>ln/la`） | 光标旁小窗重命名 / 代码操作（带实时改动 Diff 预览） |
 | `<leader>lo` | **OCaml / C++ 专属**：在 `.ml ⇄ .mli` 或 `.cpp ⇄ .h` 之间一键切换 |
 | `<leader>lp` | **Typst 专属**：唤起 `tinymist` 自带的毫秒级增量网页预览 |
-| `]d` / `[d` | 下一个 / 上一个诊断 |
+| `]d` / `[d` · `]e` / `[e` | 下一个 / 上一个诊断 · 下一个 / 上一个错误（跳过警告） |
 | `<leader>le` | 本行诊断浮窗 |
 | `<leader>ld` / `<leader>lD` | 搜索当前文件 / 整个项目的诊断 |
 | `<leader>ls` / `<leader>lS` | 搜索当前文件 / 整个项目的符号 |
@@ -390,9 +404,9 @@ LSP 按键只在挂上语言服务的文件里生效（`<leader>lf` 格式化全
 | `<leader>lh` | 开关内联提示 |
 | `<leader>lt` | 开 / 关全部 LSP（只影响这一次） |
 
-已配置的语言服务（`code.lua` 的 `setup_lsp_servers`，找不到就自动跳过）：
+已配置的语言服务（`code.lua` 的 `setup_lsp_servers`，固定路径找不到时自动回退查 `PATH`，仍无则跳过）：
 
-| 语言 | 语言服务 | 寻址方式 |
+| 语言 | 语言服务 | 优先路径（未命中时回退 `PATH`） |
 | --- | --- | --- |
 | C / C++ | clangd | `/opt/homebrew/opt/llvm/bin/clangd` |
 | Zig | zls | `/opt/homebrew/bin/zls` |
@@ -405,7 +419,7 @@ LSP 按键只在挂上语言服务的文件里生效（`<leader>lf` 格式化全
 | Lua | lua-language-server | `/opt/homebrew/bin/lua-language-server` |
 
 - **Lua 按需加载运行时库**：只有在编辑 `~/.config/nvim`、Neovim 插件仓库或单文件脚本时才给 `lua_ls` 挂载 `$VIMRUNTIME`，普通 Lua 项目保持秒开轻量索引。
-- **单引号配对细节**：OCaml 的类型变量 `'a` 与 Haskell 的带撇变量 `xs'` 极常见，已专门在这两种语言里关闭单引号自动成对。
+- **OCaml 接口与单引号细节**：`.mli` 显式区分启用独立的 `ocaml_interface` 语法树，同时共享 `ocamllsp`、`ocamlformat` 与 `utop`；OCaml 的类型变量 `'a` 与 Haskell 的带撇变量 `xs'` 极常见，已专门在这两种语言里关闭单引号自动成对。
 - **C / C++ 项目需要 `compile_commands.json`**，否则 clangd 会报找不到头文件之类的假错误。CMake 配置时加 `-DCMAKE_EXPORT_COMPILE_COMMANDS=ON`。
 
 ### Neovide
@@ -433,7 +447,7 @@ lua/config/
 ├── dashboard.lua       启动页（菜单和后台多线程实时渲染的视差星系）
 ├── tools.lua           oil、FZF-Lua、圆角浮窗终端与 REPL、quicker、GrugFar、gitsigns、Neogit、diffview、Flash
 ├── workspace.lua       项目、工作区（标签页）、会话
-├── code.lua            treesitter、文本对象、结构拆合、格式化、折行诊断、Markdown 排版、补全、LSP
+├── code.lua            treesitter、文本对象、结构拆合、注释、语义递增、格式化、折行诊断、Markdown 排版、补全、LSP
 ├── keymaps.lua         快捷键、多光标按键层和自定义命令
 └── neovide.lua         Neovide 专用
 ```
@@ -464,8 +478,11 @@ lua/config/
 | [multicursor.nvim](https://github.com/jake-stewart/multicursor.nvim) | 独立按键层多光标编辑 |
 | [nvim-treesitter](https://github.com/nvim-treesitter/nvim-treesitter)、[nvim-treesitter-textobjects](https://github.com/nvim-treesitter/nvim-treesitter-textobjects) | 语法高亮、文本对象 |
 | [treesj](https://github.com/Wansmer/treesj) | 单行 ⇄ 多行语法结构拆合 |
+| [ts-comments.nvim](https://github.com/folke/ts-comments.nvim) | 原生 `gc` 注释增强（内嵌语言与块注释） |
+| [dial.nvim](https://github.com/monaqa/dial.nvim) | 语义化的 `Ctrl-a` / `Ctrl-x` 递增、翻转与阶梯序列 |
 | [conform.nvim](https://github.com/stevearc/conform.nvim) | 最小增量补丁写回的代码格式化 |
 | [blink.cmp](https://github.com/Saghen/blink.cmp) | 补全 |
+| [friendly-snippets](https://github.com/rafamadriz/friendly-snippets) | 多语言常用代码片段库（纯 JSON 数据包） |
 | [nvim-autopairs](https://github.com/windwp/nvim-autopairs) | 括号配对 |
 | [nvim-surround](https://github.com/kylechui/nvim-surround) | 包围符号 |
 
@@ -505,7 +522,8 @@ lua/config/
 | `SPC g S` / `SPC g U` / `SPC g R` | `<leader>gS` / `<leader>gU` / `<leader>gR` | 暂存 / 取消暂存 / 还原整个文件 |
 | `SPC g B` / `SPC g F` | `<leader>gB` / `<leader>gF` | blame / fetch |
 | `]d` `[d`（修改块） | `]c` `[c` | 跳到 Git 修改 |
-| `]e` `[e`（错误） | `]d` `[d` | 跳到诊断 |
+| `]e` `[e`（错误） | `]e` `[e`（全部诊断为 `]d` `[d`） | 跳到错误 / 诊断 |
+| `gcc` / `gc`（evil-nerd-commenter） | `gcc` / `gc` | 注释行 / 选区 |
 | `SPC c a` / `SPC c r` / `SPC c f` | `gra`（`<leader>la`）/ `grn`（`<leader>ln`）/ `<leader>lf` | 代码操作 / 重命名 / 格式化 |
 | `SPC m a`（切换头/接口文件） | `<leader>lo` | `.ml ⇄ .mli`、`.cpp ⇄ .h` |
 | `SPC m s`（发送至 REPL） | `<leader>rs` / `<leader>rr` | 发送代码到浮窗 REPL / 开关 REPL |
@@ -516,12 +534,13 @@ lua/config/
 | `s` / `S`（evil-snipe） | `s`（flash） | 屏幕内跳转 |
 | 启动页 | 启动页 `r` / `s` / `p` | 最近文件 / 恢复会话 / 打开项目 |
 
-没有对应的：org-mode、代码片段库、工作区改名（名字固定是目录名）、保存时自动格式化。
+没有对应的：org-mode、工作区改名（名字固定是目录名）、保存时自动格式化。
 
 ## 日常维护
 
 | 想做什么 | 怎么做 |
 | --- | --- |
+| 快速打开 nvim 自己的配置文件 | 启动页按 `c` |
 | 改完配置让它生效 | `:restart` |
 | 更新插件 | 启动页按 `u`，或 `:lua vim.pack.update()`；确认后 `:restart`，再 `:TSUpdate`（解析器跟上新查询，否则高亮可能报错），最后提交 `nvim-pack-lock.json` |
 | 加一种语言的高亮 | 在 `code.lua` 的 `M.languages` 里加名字，然后 `:TSInstallDefaults` |

@@ -2,6 +2,11 @@
 vim.g.loaded_netrw = 1
 vim.g.loaded_netrwPlugin = 1
 
+-- Neovim 默认把 .mli 也标成 ocaml，导致 ocaml_interface 语法解析器不生效；显式区分出来。
+vim.filetype.add({
+    extension = { mli = "ocamlinterface" },
+})
+
 -- 用不到的内置功能：四种语言的远程插件宿主、压缩包浏览、教程、导出 HTML。
 for _, provider in ipairs({ "python3", "ruby", "node", "perl" }) do
     vim.g["loaded_" .. provider .. "_provider"] = 0

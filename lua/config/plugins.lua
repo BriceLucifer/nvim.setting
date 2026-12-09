@@ -62,9 +62,12 @@ M.later(function()
         -- 代码与补全
         { src = gh .. "nvim-treesitter/nvim-treesitter-textobjects", version = "main" }, -- 按语法结构选择、跳转、交换。
         gh .. "Wansmer/treesj", -- 单行 ⇄ 多行语法结构一键拆合。
-        gh .. "windwp/nvim-autopairs", -- 括号和引号自动配对（针对 OCaml / Rust 单引号做专门调优）。
+        gh .. "folke/ts-comments.nvim", -- 多语言注入与块注释增强（直接升级原生 gc）。
+        gh .. "monaqa/dial.nvim", -- 增强 Ctrl-a / Ctrl-x（翻转布尔、逻辑符、枚举、日期、复选框）。
+        gh .. "windwp/nvim-autopairs", -- 括号和引号自动配对（针对 OCaml / Haskell 单引号做专门调优）。
         gh .. "kylechui/nvim-surround", -- 加 / 改 / 删包围符号。
         gh .. "stevearc/conform.nvim", -- 最小增量补丁写回的外部格式化器，无工具时自动回退 LSP。
+        gh .. "rafamadriz/friendly-snippets", -- 多语言常用代码片段库（纯 JSON 数据包，由 blink.cmp 按需读取）。
         { src = gh .. "Saghen/blink.cmp", version = vim.version.range("1.x") }, -- 补全；跟随 1.x 的发布版，自带预编译的匹配器。
     }, { confirm = false, load = true })
 end)

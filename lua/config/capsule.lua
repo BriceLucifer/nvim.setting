@@ -114,6 +114,7 @@ local FUNC_NODES = {
     method_declaration = true,
     method_definition = true,
     let_binding = true,
+    value_specification = true,
     ["function"] = true,
     bind = true,
 }
@@ -134,7 +135,7 @@ local HEADING_NODES = {
     heading = true,
     atx_heading = true,
 }
-local FP_FT = { ocaml = true, haskell = true, lhaskell = true }
+local FP_FT = { ocaml = true, ocamlinterface = true, haskell = true, lhaskell = true }
 
 local function extract_ident(node, buf)
     local target = node:field("name")[1] or node:field("pattern")[1] or node:field("type")[1]

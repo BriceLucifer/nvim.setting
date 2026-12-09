@@ -145,12 +145,21 @@ local function ensure_term(key, cmd, title, cwd)
             end)
         end,
     })
-    -- 浮窗内普通模式按 q 也是隐藏（不杀进程）。
+    -- 浮窗内普通模式按 q 也是隐藏（不杀进程）；REPL 浮窗里同时支持 <leader>rr 收起。
     vim.keymap.set("n", "q", function()
         if entry.win and api.nvim_win_is_valid(entry.win) then
             api.nvim_win_close(entry.win, true)
+            entry.win = nil
         end
     end, { buffer = buf, silent = true, desc = "Hide terminal float (隐藏终端浮窗)" })
+    if key:find("^repl:") then
+        vim.keymap.set(
+            "n",
+            "<leader>rr",
+            M.toggle_repl,
+            { buffer = buf, silent = true, desc = "Toggle REPL (开关交互求值窗)" }
+        )
+    end
     return entry
 end
 
@@ -197,6 +206,7 @@ end
 
 local repl_specs = {
     ocaml = {
+        id = "ocaml",
         resolve = resolve_ocaml_repl,
         format = function(code)
             code = vim.trim(code)
@@ -207,6 +217,7 @@ local repl_specs = {
         end,
     },
     haskell = {
+        id = "haskell",
         resolve = function()
             local shim = vim.env.HOME .. "/.ghcup/bin/ghci"
             local exe = vim.fn.executable(shim) == 1 and shim or vim.fn.exepath("ghci")
@@ -244,6 +255,7 @@ local repl_specs = {
         end,
     },
 }
+repl_specs.ocamlinterface = repl_specs.ocaml
 repl_specs.lhaskell = repl_specs.haskell
 
 local function get_repl_spec(ft)
@@ -270,9 +282,9 @@ function M.toggle_repl()
         end
     end
     local ft = vim.bo.filetype
-    local _, cmd, title = get_repl_spec(ft)
-    if cmd then
-        toggle_float_term("repl:" .. ft, cmd, title)
+    local spec, cmd, title = get_repl_spec(ft)
+    if spec and cmd then
+        toggle_float_term("repl:" .. (spec.id or ft), cmd, title)
     end
 end
 
@@ -313,7 +325,7 @@ function M.send_repl(kind)
     end
 
     local src_win = api.nvim_get_current_win()
-    local entry = ensure_term("repl:" .. ft, cmd, title)
+    local entry = ensure_term("repl:" .. (spec.id or ft), cmd, title)
     if not (entry.win and api.nvim_win_is_valid(entry.win)) then
         open_float_win(entry)
     end
@@ -330,7 +342,7 @@ end
 -- 只在支持 REPL 的语言里挂载缓冲区专属 <leader>r* 按键，<leader>? 和右下角按键浮窗都会自动识别。
 api.nvim_create_autocmd("FileType", {
     group = api.nvim_create_augroup("ConfigReplKeys", { clear = true }),
-    pattern = { "ocaml", "haskell", "lhaskell", "python", "lua" },
+    pattern = { "ocaml", "ocamlinterface", "haskell", "lhaskell", "python", "lua" },
     callback = function(event)
         local b = event.buf
         vim.keymap.set("n", "<leader>rr", M.toggle_repl, { buffer = b, desc = "Toggle REPL (开关交互求值窗)" })

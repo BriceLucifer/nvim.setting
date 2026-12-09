@@ -1,5 +1,5 @@
--- 代码：语法高亮、文本对象、结构拆合（treesj）、括号与包围符号、格式化（conform）、
---       行内折行诊断（tiny-inline-diagnostic）、Markdown 原位渲染、补全（blink.cmp）、LSP（原生 vim.lsp）。
+-- 代码：语法高亮、文本对象、结构拆合（treesj）、注释增强（ts-comments）、语义递增（dial）、括号与包围符号、
+--       格式化（conform）、行内折行诊断（tiny-inline-diagnostic）、Markdown 原位渲染、补全（blink.cmp）、LSP（原生 vim.lsp）。
 local M = {}
 
 --------------------------------------------------------------------------------
@@ -153,10 +153,19 @@ local function setup_lsp_servers()
     local hls_bin = find_hls()
     local config_root = vim.fs.normalize(vim.fn.stdpath("config"))
 
+    -- 优先直取固定路径（省去扫 PATH），找不到时自动回退到 PATH 里的同名可执行文件。
+    local function resolve_bin(preferred, fallback)
+        if preferred and vim.fn.executable(preferred) == 1 then
+            return preferred
+        end
+        local exe = fallback and vim.fn.exepath(fallback) or ""
+        return exe ~= "" and exe or preferred
+    end
+
     local servers = {
         clangd = {
             cmd = {
-                "/opt/homebrew/opt/llvm/bin/clangd",
+                resolve_bin("/opt/homebrew/opt/llvm/bin/clangd", "clangd"),
                 "--background-index",
                 "--clang-tidy",
                 "--completion-style=detailed",
@@ -166,7 +175,7 @@ local function setup_lsp_servers()
             root_markers = { ".clangd", "compile_commands.json", "compile_flags.txt", ".git" },
         },
         zls = {
-            cmd = { "/opt/homebrew/bin/zls" },
+            cmd = { resolve_bin("/opt/homebrew/bin/zls", "zls") },
             filetypes = { "zig", "zir" },
             root_markers = { "zls.json", "build.zig", ".git" },
         },
@@ -181,26 +190,26 @@ local function setup_lsp_servers()
                     env = config.cmd_env,
                 })
             end,
-            filetypes = { "ocaml", "dune" },
+            filetypes = { "ocaml", "ocamlinterface", "dune" },
             root_markers = { "dune-project", "dune-workspace", ".git" },
         },
         sourcekit = {
-            cmd = { "/usr/bin/sourcekit-lsp" },
+            cmd = { resolve_bin("/usr/bin/sourcekit-lsp", "sourcekit-lsp") },
             filetypes = { "swift" },
             root_markers = { "Package.swift", "buildServer.json", ".git" },
         },
         gopls = {
-            cmd = { home .. "/go/bin/gopls" },
+            cmd = { resolve_bin(home .. "/go/bin/gopls", "gopls") },
             filetypes = { "go", "gomod", "gowork" },
             root_markers = { "go.work", "go.mod", ".git" },
         },
         rust_analyzer = {
-            cmd = { "/opt/homebrew/opt/rustup/bin/rust-analyzer" },
+            cmd = { resolve_bin("/opt/homebrew/opt/rustup/bin/rust-analyzer", "rust-analyzer") },
             filetypes = { "rust" },
             root_markers = { "Cargo.toml", "rust-project.json", ".git" },
         },
         tinymist = {
-            cmd = { "/opt/homebrew/bin/tinymist" },
+            cmd = { resolve_bin("/opt/homebrew/bin/tinymist", "tinymist") },
             filetypes = { "typst" },
             root_markers = { "typst.toml", ".git" },
             settings = { formatterMode = "typstyle", exportPdf = "never" },
@@ -212,7 +221,7 @@ local function setup_lsp_servers()
             root_markers = { "hie.yaml", "cabal.project", "stack.yaml", "package.yaml", ".git" },
         } or nil,
         lua_ls = {
-            cmd = { "/opt/homebrew/bin/lua-language-server" },
+            cmd = { resolve_bin("/opt/homebrew/bin/lua-language-server", "lua-language-server") },
             filetypes = { "lua" },
             root_markers = { ".luarc.json", ".luarc.jsonc", ".git" },
             on_init = function(client)
@@ -304,7 +313,7 @@ end
 local keys = {
     { "n", "K", hover, "Hover docs (查看文档)" },
     { "n", "gd", pick("lsp_definitions", { jump1 = true }), "Go to definition (跳到定义)" },
-    { "n", "gD", vim.lsp.buf.declaration, "Go to declaration (跳到声明)" },
+    { "n", "gD", pick("lsp_declarations", { jump1 = true }), "Go to declaration (跳到声明)" },
     { "n", "grr", pick("lsp_references"), "References (查找全部引用)" },
     { "n", "<leader>lr", pick("lsp_references"), "References (查找全部引用)" },
     { "n", "gri", pick("lsp_implementations", { jump1 = true }), "Implementations (跳到实现)" },
@@ -426,6 +435,38 @@ require("config.plugins").later(function()
         max_join_length = 120,
     })
 
+    require("ts-comments").setup({
+        lang = {
+            ocamlinterface = "(* %s *)",
+        },
+    })
+
+    local augend = require("dial.augend")
+    local function cycle(elements, word)
+        return augend.constant.new({ elements = elements, word = word ~= false, cyclic = true })
+    end
+    require("dial.config").augends:register_group({
+        default = {
+            augend.integer.alias.decimal_int,
+            augend.integer.alias.hex,
+            augend.integer.alias.binary,
+            augend.date.alias["%Y-%m-%d"],
+            augend.date.alias["%Y/%m/%d"],
+            augend.semver.alias.semver,
+            augend.constant.alias.bool,
+            cycle({ "True", "False" }),
+            cycle({ "yes", "no" }),
+            cycle({ "on", "off" }),
+            cycle({ "Some", "None" }),
+            cycle({ "Ok", "Err" }),
+            cycle({ "and", "or" }),
+            cycle({ "&&", "||" }, false),
+            cycle({ "==", "!=" }, false),
+            cycle({ "===", "!==" }, false),
+            cycle({ "- [ ]", "- [x]" }, false),
+        },
+    })
+
     local npairs = require("nvim-autopairs")
     npairs.setup({})
     -- OCaml 的类型变量 'a 和 Haskell 的带撇变量 xs' 极常见，在这些语言里禁用单引号自动成对。
@@ -439,6 +480,7 @@ require("config.plugins").later(function()
     require("conform").setup({
         formatters_by_ft = {
             ocaml = { "ocamlformat" },
+            ocamlinterface = { "ocamlformat" },
             haskell = { "fourmolu", "ormolu", stop_after_first = true },
             lua = { "stylua" },
             python = { "ruff_format", "black", stop_after_first = true },

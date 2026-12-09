@@ -212,11 +212,27 @@ map("n", "<leader>?", function()
     require("which-key").show({ global = false })
 end, { desc = "Buffer keymaps (当前文件的专属按键)" })
 
--- 撤销历史树：能回到任意一次修改，包括被新修改"分叉"掉的那些；再按一次关闭。
+-- 撤销历史树：能回到任意一次修改，包括被新修改"分叉"掉的那些；再按一次或树内按 q 关闭。
 map("n", "<leader>u", function()
     vim.cmd.packadd("nvim.undotree")
     require("undotree").open()
 end, { desc = "Undo tree (撤销历史)" })
+
+vim.api.nvim_create_autocmd("FileType", {
+    group = vim.api.nvim_create_augroup("ConfigUndotree", { clear = true }),
+    pattern = "nvim-undotree",
+    callback = function(event)
+        map("n", "q", "<cmd>close<CR>", { buffer = event.buf, silent = true, desc = "Close undo tree (关闭撤销树)" })
+    end,
+})
+
+-- 诊断快速跳转：]d / [d（原生内置）跳任意诊断；]e / [e 只跳 Error，改强类型编译错误时不被 Warning 拦住。
+map("n", "]e", function()
+    vim.diagnostic.jump({ count = 1, severity = vim.diagnostic.severity.ERROR })
+end, { desc = "Next error (下一个错误)" })
+map("n", "[e", function()
+    vim.diagnostic.jump({ count = -1, severity = vim.diagnostic.severity.ERROR })
+end, { desc = "Previous error (上一个错误)" })
 
 --------------------------------------------------------------------------------
 -- 多光标（multicursor.nvim）：
@@ -318,6 +334,12 @@ map("n", "<leader>gp", gs("preview_hunk"), { desc = "Preview hunk (预览修改�
 map("n", "<leader>gi", gs("preview_hunk_inline"), { desc = "Preview hunk inline (就地预览修改块)" })
 map("n", "<leader>gs", gs("stage_hunk"), { desc = "Stage hunk (暂存修改块)" })
 map("n", "<leader>gr", gs("reset_hunk"), { desc = "Reset hunk (还原修改块)" })
+map("x", "<leader>gs", function()
+    require("gitsigns").stage_hunk({ vim.fn.line("."), vim.fn.line("v") })
+end, { desc = "Stage selected lines (暂存选中行)" })
+map("x", "<leader>gr", function()
+    require("gitsigns").reset_hunk({ vim.fn.line("."), vim.fn.line("v") })
+end, { desc = "Reset selected lines (还原选中行)" })
 map("n", "<leader>gS", gs("stage_buffer"), { desc = "Stage buffer (暂存整个文件)" })
 map("n", "<leader>gB", gs("blame"), { desc = "Blame file (查看整个文件归属)" })
 map("n", "<leader>gb", gs("blame_line"), { desc = "Blame line (查看行归属)" })
@@ -373,6 +395,22 @@ map("n", "gS", function()
     require("treesj").toggle()
 end, { desc = "Split / join block (单行与多行语法拆合)" })
 
+-- 语义递增 / 递减（dial.nvim）：数字、十六进制、日期、版本号、true/false、&&/||、Some/None、Ok/Err、复选框；
+-- 可视模式按 g<C-a> / g<C-x> 可对多行生成阶梯递增序列。
+local function dial(dir, mode)
+    return function()
+        require("dial.map").manipulate(dir, mode)
+    end
+end
+map("n", "<C-a>", dial("increment", "normal"), { desc = "Increment / toggle (递增或翻转语义值)" })
+map("n", "<C-x>", dial("decrement", "normal"), { desc = "Decrement / toggle (递减或翻转语义值)" })
+map("n", "g<C-a>", dial("increment", "gnormal"), { desc = "Increment sequence (递增)" })
+map("n", "g<C-x>", dial("decrement", "gnormal"), { desc = "Decrement sequence (递减)" })
+map("x", "<C-a>", dial("increment", "visual"), { desc = "Increment selection (选区递增或翻转)" })
+map("x", "<C-x>", dial("decrement", "visual"), { desc = "Decrement selection (选区递减或翻转)" })
+map("x", "g<C-a>", dial("increment", "gvisual"), { desc = "Increment sequence (选区阶梯递增)" })
+map("x", "g<C-x>", dial("decrement", "gvisual"), { desc = "Decrement sequence (选区阶梯递减)" })
+
 --------------------------------------------------------------------------------
 -- 编辑手感与剪贴板防污染
 --------------------------------------------------------------------------------
@@ -389,9 +427,10 @@ map("x", "<", "<gv", { desc = "Indent left (减少缩进)" })
 map("x", ">", ">gv", { desc = "Indent right (增加缩进)" })
 
 -- 开了 unnamedplus 后防止污染系统剪贴板：单字符 x 删除、可视模式 p 覆盖粘贴都不冲掉刚复制的内容。
+-- 可视模式用原生大写 P 实现无污染粘贴（避免 "_dP 在选中到行尾最后一个字符时光标左退一格的错位问题）；需要顺手把被替换文本换进剪贴板时按大写 P。
 map("n", "x", [["_x]], { desc = "Delete char, keep register (删字符不污染剪贴板)" })
-map("x", "p", [["_dP]], { desc = "Paste, keep register (覆盖粘贴不污染剪贴板)" })
-map("x", "<leader>p", [["_dP]], { desc = "Paste, keep register (粘贴并保留寄存器)" })
+map("x", "p", "P", { desc = "Paste, keep register (覆盖粘贴不污染剪贴板)" })
+map("x", "P", "p", { desc = "Paste, swap register (覆盖粘贴并替换剪贴板)" })
 
 -- 上下移动选区，并重新缩进。到了文件顶 / 底就不动，不报 E16。
 map("x", "J", ":<C-u>silent! '<,'>move '>+1<CR>gv=gv", { silent = true, desc = "Move selection down (下移选区)" })
@@ -429,6 +468,8 @@ jump("]F", "goto_next_end", "@function.outer", "Next function end (下一个函�
 jump("[F", "goto_previous_end", "@function.outer", "Previous function end (上一个函数结尾)")
 jump("]k", "goto_next_start", "@class.outer", "Next class start (下一个类开头)")
 jump("[k", "goto_previous_start", "@class.outer", "Previous class start (上一个类开头)")
+jump("]K", "goto_next_end", "@class.outer", "Next class end (下一个类结尾)")
+jump("[K", "goto_previous_end", "@class.outer", "Previous class end (上一个类结尾)")
 jump("]a", "goto_next_start", "@parameter.inner", "Next argument (下一个参数)")
 jump("[a", "goto_previous_start", "@parameter.inner", "Previous argument (上一个参数)")
 
@@ -456,9 +497,9 @@ vim.api.nvim_create_user_command("Z", function(opts)
         vim.notify("zoxide：未找到目录", vim.log.levels.ERROR)
         return
     end
-    vim.cmd.cd(vim.fn.fnameescape(dir))
+    vim.cmd.tcd(vim.fn.fnameescape(dir))
     vim.notify("目录：" .. vim.fn.getcwd())
-end, { nargs = "+", desc = "cd via zoxide (通过 zoxide 切换目录)" })
+end, { nargs = "+", desc = "tcd via zoxide (通过 zoxide 切换当前工作区目录)" })
 
 -- 手动安装常用解析器，避免启动时等待。
 vim.api.nvim_create_user_command("TSInstallDefaults", function()
