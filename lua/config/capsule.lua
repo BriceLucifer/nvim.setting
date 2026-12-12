@@ -3,14 +3,15 @@
 --   当前窗口：左端模式色块；右边依次是 正在发生的事（宏、选区、搜索）、诊断、当前语法节点（函数 / 类型 / 标题）、
 --             Git 改动、分支、语言服务、工作区（不止一个标签页时：第几个 / 共几个、项目名）。
 -- 只显示有内容的段，没有就不占位置。胶囊的颜色（Bar*）在 ui.lua 的配色里。
+local M = {}
 local api = vim.api
+local icons = require("config.shared").icons
 local group = api.nvim_create_augroup("ConfigCapsule", { clear = true })
 
 local devicons = require("nvim-web-devicons")
 devicons.setup({})
 
--- 图标一律写成码位（Nerd Font），避免编辑器或终端把私有区字符弄丢。
-local CAP_LEFT, CAP_RIGHT = "\u{e0b6}", "\u{e0b4}"
+local CAP_LEFT, CAP_RIGHT = icons.cap_left, icons.cap_right
 local SEPARATOR = "   " -- 段间分隔符（空格 + 细竖线 + 空格）占的宽度。
 
 local mode_names = {
@@ -81,11 +82,11 @@ end
 local function activity(mode)
     local recording = vim.fn.reg_recording()
     if recording ~= "" then
-        return "\u{f111} @" .. recording
+        return icons.record .. " @" .. recording
     end
     local mc = package.loaded["multicursor-nvim"]
     if mc and mc.hasCursors() then
-        return "\u{f245} " .. mc.numCursors() .. " cursors"
+        return icons.cursor .. " " .. mc.numCursors() .. " cursors"
     end
     if mode == "v" or mode == "V" or mode == "\22" then
         local lines = math.abs(vim.fn.line("v") - vim.fn.line(".")) + 1
@@ -99,7 +100,7 @@ local function activity(mode)
     if vim.v.hlsearch == 1 then
         local ok, count = pcall(vim.fn.searchcount, { maxcount = 999, timeout = 50 })
         if ok and count.total and count.total > 0 then
-            return "\u{f002} " .. count.current .. "/" .. count.total
+            return icons.search .. " " .. count.current .. "/" .. count.total
         end
     end
 end
@@ -280,7 +281,7 @@ local function render(props)
         -- 文件管理窗口：显示所在目录。
         name = vim.fn.fnamemodify(require("oil").get_current_dir(buf) or "", ":~")
         local dir_fg = api.nvim_get_hl(0, { name = "Directory", link = false }).fg or 0x7e9cd8
-        icon, color = "\u{f07b}", ("#%06x"):format(dir_fg)
+        icon, color = icons.folder, ("#%06x"):format(dir_fg)
     elseif vim.bo[buf].buftype ~= "" then
         return nil
     else
@@ -300,7 +301,7 @@ local function render(props)
         add(file, " ●", "BarModified")
     end
     if vim.bo[buf].readonly or not vim.bo[buf].modifiable then
-        add(file, " \u{f023}", "BarDim")
+        add(file, " " .. icons.lock, "BarDim")
     end
 
     -- 最左边：当前窗口是模式色块，其他窗口只有一个圆角。
@@ -329,9 +330,9 @@ local function render(props)
 
         local count, severity = vim.diagnostic.count(buf), vim.diagnostic.severity
         add_counts(extras, {
-            { count[severity.ERROR], "\u{f057}", "BarError" },
-            { count[severity.WARN], "\u{f071}", "BarWarn" },
-            { (count[severity.HINT] or 0) + (count[severity.INFO] or 0), "\u{f0eb}", "BarHint" },
+            { count[severity.ERROR], icons.error, "BarError" },
+            { count[severity.WARN], icons.warn, "BarWarn" },
+            { (count[severity.HINT] or 0) + (count[severity.INFO] or 0), icons.hint, "BarHint" },
         })
 
         local sym = current_symbol(win, buf)
@@ -342,12 +343,12 @@ local function render(props)
         local git = vim.b[buf].gitsigns_status_dict
         if git then
             add_counts(extras, {
-                { git.added, "\u{eadc}", "BarAdd" },
-                { git.changed, "\u{eade}", "BarChange" },
-                { git.removed, "\u{eadf}", "BarDelete" },
+                { git.added, icons.git_add, "BarAdd" },
+                { git.changed, icons.git_change, "BarChange" },
+                { git.removed, icons.git_delete, "BarDelete" },
             })
             if git.head and git.head ~= "" then
-                extras[#extras + 1] = { { "\u{e0a0} " .. git.head, group = "BarBranch" } }
+                extras[#extras + 1] = { { icons.branch .. " " .. git.head, group = "BarBranch" } }
             end
         end
 
@@ -356,7 +357,7 @@ local function render(props)
             servers[#servers + 1] = client.name
         end
         if #servers > 0 then
-            extras[#extras + 1] = { { "\u{f013} " .. table.concat(servers, " "), group = "BarLsp" } }
+            extras[#extras + 1] = { { icons.lsp .. " " .. table.concat(servers, " "), group = "BarLsp" } }
         end
 
         -- 工作区：名字是这个标签页的目录名（切换项目时用 :tcd 设的）。
@@ -364,7 +365,7 @@ local function render(props)
         if tabs > 1 then
             local nr = api.nvim_tabpage_get_number(api.nvim_win_get_tabpage(win))
             local name_ws = vim.fs.basename(vim.fn.getcwd(-1, nr))
-            extras[#extras + 1] = { { ("\u{f24d} %d/%d %s"):format(nr, tabs, name_ws), group = "BarWorkspace" } }
+            extras[#extras + 1] = { { ("%s %d/%d %s"):format(icons.workspace, nr, tabs, name_ws), group = "BarWorkspace" } }
         end
     end
 
@@ -404,7 +405,7 @@ incline.setup({
 })
 -- incline 自己只在光标移动等事件时重画；这些状态变化也要立刻反映。同一事件循环内合并为一次重画。
 local refresh_pending = false
-local function refresh()
+function M.refresh()
     if not refresh_pending then
         refresh_pending = true
         vim.schedule(function()
@@ -420,10 +421,13 @@ api.nvim_create_autocmd({
     "DiagnosticChanged",
     "LspAttach",
     "LspDetach",
-    "BufModifiedSet",
     "CmdlineLeave",
     "TabEnter",
     "TabClosed",
+    "TabMoved",
     "DirChanged",
-}, { group = group, callback = refresh })
-api.nvim_create_autocmd("User", { group = group, pattern = "GitSignsUpdate", callback = refresh })
+}, { group = group, callback = M.refresh })
+api.nvim_create_autocmd("OptionSet", { group = group, pattern = "modified", callback = M.refresh })
+api.nvim_create_autocmd("User", { group = group, pattern = "GitSignsUpdate", callback = M.refresh })
+
+return M

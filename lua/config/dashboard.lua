@@ -10,6 +10,7 @@
 -- 离开启动页或终端失去焦点时立即停表。窗口太小时只显示菜单。
 local api = vim.api
 local bit = require("bit")
+local icons = require("config.shared").icons
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 local width = vim.fn.strdisplaywidth
 
@@ -28,7 +29,7 @@ end
 
 local items = {
     { icon = "\u{f15b}", label = "New buffer", key = "e", action = vim.cmd.enew },
-    { icon = "\u{f002}", label = "Find file", key = "f", action = pick("files") },
+    { icon = icons.search, label = "Find file", key = "f", action = pick("files") },
     { icon = "\u{f1da}", label = "Recently opened files", key = "r", action = pick("oldfiles") },
     {
         icon = "\u{f0e2}",
@@ -47,8 +48,8 @@ local items = {
         end,
     },
     { icon = "\u{f031}", label = "Word finder", key = "g", action = pick("live_grep") },
-    { icon = "\u{f07b}", label = "Explorer", key = "-", action = open_explorer },
-    { icon = "\u{f013}", label = "Config", key = "c", action = pick("files", { cwd = vim.fn.stdpath("config") }) },
+    { icon = icons.folder, label = "Explorer", key = "-", action = open_explorer },
+    { icon = icons.lsp, label = "Config", key = "c", action = pick("files", { cwd = vim.fn.stdpath("config") }) },
     { icon = "\u{f021}", label = "Update plugins", key = "u", action = vim.pack.update },
     { icon = "\u{f011}", label = "Quit", key = "q", action = vim.cmd.qa },
 }
@@ -316,9 +317,15 @@ api.nvim_set_decoration_provider(ns, {
     on_win = function(_, _, buf)
         return buf == state.buf
     end,
-    on_line = function(_, _, buf, row)
-        for _, m in ipairs(state.marks[row] or {}) do
-            api.nvim_buf_set_extmark(buf, ns, row, m[1], { end_col = m[2], hl_group = m[3], ephemeral = true })
+    on_range = function(_, _, buf, start_row, _, end_row, end_col)
+        local last_row = end_col == 0 and (end_row - 1) or end_row
+        for row = start_row, last_row do
+            local row_marks = state.marks[row]
+            if row_marks then
+                for _, m in ipairs(row_marks) do
+                    api.nvim_buf_set_extmark(buf, ns, row, m[1], { end_col = m[2], hl_group = m[3], ephemeral = true })
+                end
+            end
         end
     end,
 })
@@ -346,7 +353,7 @@ local function menu_lines(spaced)
     end
     local branch = cwd_branch()
     if branch then
-        where = where .. "  \u{e0a0} " .. branch
+        where = where .. "  " .. icons.branch .. " " .. branch
     end
     local v = vim.version()
     -- info = false：只数个数，不去查每个插件的 git 信息（那样要几十毫秒）。
@@ -614,7 +621,7 @@ local function open()
     goto_item(1)
 
     local function nmap(lhs, rhs)
-        vim.keymap.set("n", lhs, rhs, { buffer = buf, nowait = true, silent = true })
+        vim.keymap.set("n", lhs, rhs, { buf = buf, nowait = true, silent = true })
     end
     for _, item in ipairs(items) do
         nmap(item.key, item.action)
@@ -657,7 +664,7 @@ local function open()
     })
     api.nvim_create_autocmd("CursorMoved", {
         group = group,
-        buffer = buf,
+        buf = buf,
         callback = function()
             goto_item(current_item())
         end,
@@ -670,7 +677,7 @@ local function open()
     })
     api.nvim_create_autocmd("BufWipeout", {
         group = group,
-        buffer = buf,
+        buf = buf,
         callback = function()
             stop_animation()
             state.marks = {}

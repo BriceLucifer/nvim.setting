@@ -4,9 +4,13 @@
 -- 空格为 leader：f 查找、s 窗口、b 缓冲区、t 工作区与会话、p 项目、g Git、l LSP、a 参数、m 多光标、
 -- r REPL（支持的文件里出现）、n/N 通知与消息历史、u 撤销树、e/E 文件管理、w 保存、q/Q 退出。
 local map = vim.keymap.set
+local shared = require("config.shared")
+local capsule = require("config.capsule")
+local terminal = require("config.terminal")
 local tools = require("config.tools")
 local pick = tools.pick
 local ws = require("config.workspace")
+local lsp = require("config.lsp")
 
 -- 清除搜索高亮
 map("n", "<Esc>", "<cmd>nohlsearch<CR>", { silent = true, desc = "Clear search highlight (清除搜索高亮)" })
@@ -18,8 +22,8 @@ map("n", "<leader>q", "<cmd>quit<CR>", { silent = true, desc = "Quit window (关
 map("n", "<leader>Q", "<cmd>qa<CR>", { silent = true, desc = "Quit all, keep session (退出全部并保存会话)" })
 map("t", "<Esc><Esc>", "<C-\\><C-n>", { desc = "Exit terminal mode (退出终端输入模式)" })
 -- Ctrl-/ 随时唤出或隐藏中央圆角浮窗终端（同时绑 <C-_> 兼容传统终端码位）。
-map({ "n", "t" }, "<C-/>", tools.toggle_term, { silent = true, desc = "Toggle floating terminal (开关浮窗终端)" })
-map({ "n", "t" }, "<C-_>", tools.toggle_term, { silent = true, desc = "Toggle floating terminal (开关浮窗终端)" })
+map({ "n", "t" }, "<C-/>", terminal.toggle_term, { silent = true, desc = "Toggle floating terminal (开关浮窗终端)" })
+map({ "n", "t" }, "<C-_>", terminal.toggle_term, { silent = true, desc = "Toggle floating terminal (开关浮窗终端)" })
 
 -- 文件管理（oil）：目录是一个可编辑的缓冲区，改完 :w 生效；- 回上级，Enter 进入。
 map("n", "-", "<cmd>Oil<CR>", { silent = true, desc = "Open parent directory (打开所在目录)" })
@@ -80,47 +84,13 @@ map("n", "<leader>bb", "<cmd>e #<CR>", { silent = true, desc = "Alternate buffer
 map("n", "[b", "<cmd>bprevious<CR>", { silent = true, desc = "Previous buffer (上一个缓冲区)" })
 map("n", "]b", "<cmd>bnext<CR>", { silent = true, desc = "Next buffer (下一个缓冲区)" })
 
--- 关闭文件但保留分屏：显示它的窗口先换成别的文件。未保存时询问保存、放弃或取消。
-local function bufdelete(buf)
-    buf = buf or vim.api.nvim_get_current_buf()
-    if vim.bo[buf].modified then
-        local name = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(buf), ":t")
-        local choice = vim.fn.confirm(
-            ("保存对 %s 的修改？"):format(name ~= "" and name or "[No Name]"),
-            "&Yes\n&No\n&Cancel"
-        )
-        if choice == 1 then
-            vim.api.nvim_buf_call(buf, vim.cmd.write)
-        elseif choice ~= 2 then
-            return
-        end
-    end
-    for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-        vim.api.nvim_win_call(win, function()
-            local alt = vim.fn.bufnr("#")
-            if alt > 0 and alt ~= buf and vim.bo[alt].buflisted then
-                vim.cmd.buffer(alt)
-                return
-            end
-            for _, other in ipairs(vim.api.nvim_list_bufs()) do
-                if other ~= buf and vim.bo[other].buflisted then
-                    vim.cmd.buffer(other)
-                    return
-                end
-            end
-            vim.cmd.enew()
-        end)
-    end
-    if vim.api.nvim_buf_is_valid(buf) then
-        pcall(vim.api.nvim_buf_delete, buf, { force = true })
-    end
-end
-map("n", "<leader>bd", bufdelete, { silent = true, desc = "Delete buffer, keep split (关闭缓冲区)" })
+-- 关闭文件但保留分屏（实现见 shared.bufdelete）。
+map("n", "<leader>bd", shared.bufdelete, { silent = true, desc = "Delete buffer, keep split (关闭缓冲区)" })
 map("n", "<leader>bo", function()
     local current = vim.api.nvim_get_current_buf()
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
         if buf ~= current and vim.bo[buf].buflisted then
-            bufdelete(buf)
+            shared.bufdelete(buf)
         end
     end
 end, { silent = true, desc = "Delete other buffers (关闭其他缓冲区)" })
@@ -172,7 +142,7 @@ map("n", "<leader>pk", function()
     end
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
         if vim.bo[buf].buflisted and vim.startswith(vim.api.nvim_buf_get_name(buf), root .. "/") then
-            bufdelete(buf)
+            shared.bufdelete(buf)
         end
     end
 end, { desc = "Kill project buffers (关闭项目内的文件)" })
@@ -222,9 +192,15 @@ vim.api.nvim_create_autocmd("FileType", {
     group = vim.api.nvim_create_augroup("ConfigUndotree", { clear = true }),
     pattern = "nvim-undotree",
     callback = function(event)
-        map("n", "q", "<cmd>close<CR>", { buffer = event.buf, silent = true, desc = "Close undo tree (关闭撤销树)" })
+        map("n", "q", "<cmd>close<CR>", { buf = event.buf, silent = true, desc = "Close undo tree (关闭撤销树)" })
     end,
 })
+
+-- 全局 LSP / 格式化（其余缓冲区专属 LSP 键位在 lsp.lua 里随 LspAttach 挂载）
+map({ "n", "x" }, "<leader>lf", function()
+    require("conform").format({ async = true, lsp_format = "fallback" })
+end, { silent = true, desc = "Format buffer / selection (格式化代码)" })
+map("n", "<leader>lt", lsp.toggle, { silent = true, desc = "Toggle LSP (开关语言服务)" })
 
 -- 诊断快速跳转：]d / [d（原生内置）跳任意诊断；]e / [e 只跳 Error，改强类型编译错误时不被 Warning 拦住。
 map("n", "]e", function()
@@ -235,22 +211,14 @@ map("n", "[e", function()
 end, { desc = "Previous error (上一个错误)" })
 
 --------------------------------------------------------------------------------
--- 多光标（multicursor.nvim）：
---   Ctrl-n 快速选中下一个同词并加光标；<leader>m* 提供整套上下加光标、全匹配、对齐、按行拆光标。
---   只有存在多个光标时才激活独立按键层（左右方向键切主光标、Ctrl-s 跳过、Esc 退出多光标），平时零干扰；
+-- 多光标（multicursor.nvim，按键层初始化在 code.lua）：
+--   Ctrl-n 快速选中下一个同词并加光标；<leader>m* 提供上下加光标、全匹配、对齐、按行拆光标。
 --   激活时右上角的状态胶囊会实时亮起「N cursors」。
 --------------------------------------------------------------------------------
-local function refresh_capsule()
-    local ok, incline = pcall(require, "incline")
-    if ok then
-        vim.schedule(incline.refresh)
-    end
-end
-
 local function mc_do(fn)
     return function()
         fn(require("multicursor-nvim"))
-        refresh_capsule()
+        capsule.refresh()
     end
 end
 
@@ -284,31 +252,6 @@ end), { desc = "Align cursors (对齐各光标列)" })
 map("n", "<leader>mr", mc_do(function(mc)
     mc.restoreCursors()
 end), { desc = "Restore cursors (恢复上次多光标)" })
-
-require("config.plugins").later(function()
-    local mc = require("multicursor-nvim")
-    mc.setup()
-    mc.addKeymapLayer(function(layerSet)
-        layerSet({ "n", "x" }, "<Left>", mc.prevCursor)
-        layerSet({ "n", "x" }, "<Right>", mc.nextCursor)
-        layerSet({ "n", "x" }, "<C-s>", function()
-            mc.matchSkipCursor(1)
-            refresh_capsule()
-        end)
-        layerSet({ "n", "x" }, "<C-x>", function()
-            mc.deleteCursor()
-            refresh_capsule()
-        end)
-        layerSet({ "n", "x" }, "<Esc>", function()
-            if not mc.cursorsEnabled() then
-                mc.enableCursors()
-            else
-                mc.clearCursors()
-            end
-            refresh_capsule()
-        end)
-    end)
-end)
 
 --------------------------------------------------------------------------------
 -- Git 修改块与面板

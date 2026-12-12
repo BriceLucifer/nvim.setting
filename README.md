@@ -1,6 +1,6 @@
 # nvim.setting
 
-一套给 **Neovim 0.12+** 的个人配置：28 个插件，每个只做一件事，没有打包型插件；全部配置是 12 个 Lua 文件。
+一套给 **Neovim 0.13+** 的个人配置：28 个插件，每个只做一件事，没有打包型插件；全部配置按职责拆成 `init.lua` + 14 个模块文件，附带无头启动回归校验脚本。
 
 - **没有下巴**：没有状态栏、没有命令行那一行、没有标签栏，屏幕上下都是代码。
 - **全浮动**：状态信息在每个窗口右上角的胶囊里；按 `:` 时命令行在屏幕中上方浮出；通知是右上角的小卡片；普通消息在右下角出现几秒后消失；终端、搜索、LSP 多目标跳转和按键提示全都是无底色圆角浮窗。
@@ -17,7 +17,7 @@
 
 | 必需 | 用途 |
 | --- | --- |
-| Neovim 0.12 以上 | 插件管理用的是内置的 `vim.pack`，消息分流用的是 `ui2` |
+| Neovim 0.13 以上 | 插件管理用的是内置的 `vim.pack`，消息分流用的是 `ui2` + `'messagesopt'`，文件监听走原生 `'autoread'` |
 | `git` | 下载插件 |
 | `fzf`、`rg`、`fd` | 搜索 |
 | Nerd Font 字体 | 图标；作者用的是 Maple Mono NF CN |
@@ -25,7 +25,7 @@
 
 可选：
 - `zoxide`（跳常用目录）、`fish`（装了就作为 nvim 里的 shell）
-- 各语言的语言服务（见 [LSP](#lsp)）
+- 各语言的语言服务（见 [LSP 与格式化](#lsp-与格式化)）
 - 外部代码格式化工具（`ocamlformat`、`stylua`、`fourmolu`、`gofmt`、`rustfmt`、`ruff`、`shfmt`、`jq` 等；装了 `<leader>lf` 就优先用它们，没装自动回退到 LSP）
 - 交互式 REPL（`utop`、`ghci`、`python3`、`luajit`；装了就能在对应文件里用 `<leader>rs` 投喂代码求值）
 
@@ -42,10 +42,13 @@ mv ~/.config/nvim ~/.config/nvim.bak 2>/dev/null   # 有旧配置先挪开
 git clone git@github.com:BriceLucifer/nvim.setting.git ~/.config/nvim
 ```
 
-**3. 第一次打开**
+**3. 启动方式与首次初始化**
 
 ```sh
-nvim
+nvim              # 无参数：进入星系启动页（按 s 一键恢复上次会话）
+nvim .            # 带目录：直接进 oil 浏览目录，退出时照常保存会话
+nvim path/to/file # 带文件：直接编辑单文件，退出时不覆写上次会话
+neovide           # GUI 前端（自动加载 neovide.lua 专属键位与输入法切换）
 ```
 
 第一次启动会按 `nvim-pack-lock.json` 里记录的版本自动下载全部插件，等它跑完后 `:restart`。然后在 nvim 里运行一次：
@@ -56,9 +59,15 @@ nvim
 
 装好常用语言的语法解析器（列表在 `code.lua` 的 `M.languages`）。
 
+随时可以跑一条无头健康检查，1 秒验证全部模块、延迟队列、零弃用警告与冷启动耗时：
+
+```sh
+nvim --headless -c 'luafile ~/.config/nvim/scripts/check.lua'
+```
+
 **4. 语言服务路径**
 
-`code.lua` 里 OCaml（`ocamllsp`）会自动跟随 `~/.opam/config` 的当前 switch 或项目本地的 `_opam`，Haskell（`hls`）会自动从 `~/.ghcup` 里定位最新版，升级后不用手改版本号；其余服务优先直取 macOS（Apple Silicon `/opt/homebrew`）固定路径以省掉启动扫 `PATH`，找不到时自动回退到 `PATH` 里的同名可执行文件，仍未安装的自动跳过不报错。
+工具链探测统一收拢在 `shared.lua`，服务配置在 `lsp.lua`：OCaml（`ocamllsp`）会自动跟随 `~/.opam/config` 的当前 switch 或项目本地的 `_opam`，Haskell（`hls`）会自动从 `~/.ghcup` 里定位最新版，升级后不用手改版本号；其余服务优先直取 macOS（Apple Silicon `/opt/homebrew`）固定路径以省掉启动扫 `PATH`，找不到时自动回退到 `PATH` 里的同名可执行文件，仍未安装的自动跳过不报错。
 
 ## 最常用的键
 
@@ -404,7 +413,7 @@ LSP 按键只在挂上语言服务的文件里生效（`<leader>lf` 格式化全
 | `<leader>lh` | 开关内联提示 |
 | `<leader>lt` | 开 / 关全部 LSP（只影响这一次） |
 
-已配置的语言服务（`code.lua` 的 `setup_lsp_servers`，固定路径找不到时自动回退查 `PATH`，仍无则跳过）：
+已配置的语言服务（`lsp.lua` 的 `setup_servers`，固定路径找不到时自动回退查 `PATH`，仍无则跳过）：
 
 | 语言 | 语言服务 | 优先路径（未命中时回退 `PATH`） |
 | --- | --- | --- |
@@ -436,19 +445,26 @@ LSP 按键只在挂上语言服务的文件里生效（`<leader>lf` 格式化全
 ## 文件结构
 
 ```text
-init.lua                入口：按顺序加载下面 11 个模块
+init.lua                入口：按依赖顺序加载下面 13 个配置模块
 nvim-pack-lock.json     插件实际装的版本（自动生成，别手改）
+.luarc.json             LuaLS 静态分析配置（LuaJIT + $VIMRUNTIME）
+stylua.toml             Lua 格式化规范（4 空格、120 列宽、双引号）
+scripts/
+└── check.lua           无头启动校验脚本（模块、延迟队列、零弃用、耗时）
 lua/config/
-├── options.lua         选项和自动命令（缩进、折叠、剪贴板、复制高亮…）
+├── shared.lua          公共基础层（全配置共享图标码位、opam/ghcup/路径探测、bufdelete，按需引用）
+├── options.lua         选项和自动命令（缩进、折叠、剪贴板、复制高亮、autoread 兜底…）
 ├── plugins.lua         插件清单（首屏 6 个同步加载，其余推迟到首帧之后）
 ├── notify.lua          通知卡片（含盲文旋转与亚像素进度条）和通知历史
-├── ui.lua              配色、命令行与消息、输入框、诊断染色行号列、缩进线、滚动、按键提示
-├── capsule.lua         每个窗口右上角的状态胶囊（含语法面包屑与多光标指示）
+├── ui.lua              配色、ui2 命令行与消息、输入框、诊断染色行号列、缩进线、滚动、按键提示
+├── capsule.lua         每个窗口右上角的状态胶囊（含语法面包屑与多光标指示，导出 refresh）
 ├── dashboard.lua       启动页（菜单和后台多线程实时渲染的视差星系）
-├── tools.lua           oil、FZF-Lua、圆角浮窗终端与 REPL、quicker、GrugFar、gitsigns、Neogit、diffview、Flash
+├── terminal.lua        手写圆角浮窗终端与多语言交互式 REPL 投喂引擎
+├── tools.lua           oil、FZF-Lua、quicker、GrugFar、gitsigns、Neogit、diffview、Flash
 ├── workspace.lua       项目、工作区（标签页）、会话
-├── code.lua            treesitter、文本对象、结构拆合、注释、语义递增、格式化、折行诊断、Markdown 排版、补全、LSP
-├── keymaps.lua         快捷键、多光标按键层和自定义命令
+├── lsp.lua             原生 vim.lsp 语言服务、诊断配置与缓冲区专属 LSP 键位
+├── code.lua            treesitter、文本对象、结构拆合、注释、语义递增、格式化、折行诊断、Markdown、多光标层、补全
+├── keymaps.lua         声明式全局快捷键和自定义命令
 └── neovide.lua         Neovide 专用
 ```
 
@@ -486,7 +502,7 @@ lua/config/
 | [nvim-autopairs](https://github.com/windwp/nvim-autopairs) | 括号配对 |
 | [nvim-surround](https://github.com/kylechui/nvim-surround) | 包围符号 |
 
-另外用了 Neovim 自带的 `nvim.undotree`（撤销历史树），不用下载，也不在 `nvim-pack-lock.json` 里。项目、工作区、会话在 `workspace.lua` 里手写，浮窗终端与 REPL 投喂在 `tools.lua` 里手写，均不依赖额外插件。
+另外用了 Neovim 自带的 `nvim.undotree`（撤销历史树），不用下载，也不在 `nvim-pack-lock.json` 里。项目、工作区、会话在 `workspace.lua` 里手写，浮窗终端与 REPL 投喂在 `terminal.lua` 里手写，均不依赖额外插件。
 
 ## 和 Doom Emacs 对照
 
@@ -542,9 +558,10 @@ lua/config/
 | --- | --- |
 | 快速打开 nvim 自己的配置文件 | 启动页按 `c` |
 | 改完配置让它生效 | `:restart` |
-| 更新插件 | 启动页按 `u`，或 `:lua vim.pack.update()`；确认后 `:restart`，再 `:TSUpdate`（解析器跟上新查询，否则高亮可能报错），最后提交 `nvim-pack-lock.json` |
+| 改完配置后一键回归校验 | `nvim --headless -c 'luafile ~/.config/nvim/scripts/check.lua'`（检查模块加载、延迟队列、零弃用与冷启动耗时） |
+| 更新插件 | 启动页按 `u`，或 `:packupdate` / `:lua vim.pack.update()`；确认后 `:restart`，再 `:TSUpdate`（解析器跟上新查询，否则高亮可能报错），最后提交 `nvim-pack-lock.json` |
 | 加一种语言的高亮 | 在 `code.lua` 的 `M.languages` 里加名字，然后 `:TSInstallDefaults` |
-| 加一种语言的 LSP | 在 `code.lua` 的 `setup_lsp_servers` 里加一项 |
+| 加一种语言的 LSP | 在 `lsp.lua` 的 `setup_servers` 里加一项 |
 | 换启动页的那句话 / 菜单项 | `dashboard.lua` 里的 `quote` / `items` |
 | 换「哪些目录下的子目录都算项目」 | `workspace.lua` 顶部的 `SEARCH_PATH` |
 | 清空项目列表 / 删掉保存的会话 | 删 `~/.local/state/nvim/projects.json` / `~/.local/state/nvim/sessions/` 里对应的文件 |
@@ -576,7 +593,7 @@ opt.linebreak = true -- 新加：在单词之间折，不把单词劈开
 | --- | --- |
 | 启动后弹出"config.xxx 加载失败" | 那个模块出错了，消息里有原因；多半是插件更新后接口变了 |
 | 更新插件后出问题 | 把 `nvim-pack-lock.json` 里那个插件的 `rev` 改回更新前的值，再 `:lua vim.pack.update({ "插件名" }, { offline = true, target = "lockfile" })` |
-| 命令行或消息显示不正常 | `ui.lua` 里 `use_ui2 = false`，回到传统的底部命令行（ui2 在 0.12 里仍是实验性的） |
+| 命令行或消息显示不正常 | `ui.lua` 里 `use_ui2 = false`，回到传统的底部命令行（ui2 在 0.13 里仍是实验性的） |
 | 恢复会话时报错、布局不对 | 删掉 `~/.local/state/nvim/sessions/last.vim`，下次退出时会重新存 |
 | 切换项目后搜索范围不对 | 胶囊里的工作区名就是当前目录；`:pwd` 看一下，`:tcd 目录` 手动改 |
 | Git 面板里不知道按什么 | 面板里按 `?`；`<leader>gg` 要在 Git 仓库里才打开得了 |

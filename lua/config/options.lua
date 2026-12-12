@@ -128,7 +128,7 @@ autocmd("FileType", {
 autocmd("TextYankPost", {
     group = group,
     callback = function()
-        vim.hl.on_yank({ timeout = 150 })
+        vim.hl.hl_op({ timeout = 150 })
     end,
 })
 
@@ -143,10 +143,8 @@ autocmd("BufReadPost", {
     end,
 })
 
--- 切回 Neovim 或进入缓冲区时检查文件是否被外部修改（配合 autoread）。
--- 只在普通文件缓冲区里检查：插件更新确认页、搜索窗口、输入框这类特殊缓冲区不需要，
--- 检查时又会顺带重新读取其他被改动的文件，那些文件的自动命令出错不该弹到当前界面上。
-autocmd({ "FocusGained", "BufEnter", "CursorHold" }, {
+-- Neovim 0.13 的 autoread 已内置原生文件系统监听；这里仅在窗口重新获得焦点时补做一次 checktime 兜底。
+autocmd("FocusGained", {
     group = group,
     callback = function()
         if vim.bo.buftype == "" and vim.fn.mode() ~= "c" then

@@ -1,6 +1,7 @@
 -- 界面：配色、消息与命令行、输入框、行号列、缩进线、滚动、按键提示。
 -- 通知卡片在 notify.lua，右上角的状态胶囊在 capsule.lua；它们的颜色也在这里的配色里定义。
 local api = vim.api
+local icons = require("config.shared").icons
 local group = api.nvim_create_augroup("ConfigUi", { clear = true })
 
 -- 普通文件缓冲区；工具面板（oil、搜索、帮助、启动页）不算。
@@ -164,7 +165,7 @@ require("catppuccin").setup({
 vim.cmd.colorscheme("catppuccin")
 
 --------------------------------------------------------------------------------
--- 消息与命令行：Neovim 0.12 的 ui2 + tiny-cmdline。按 : 时命令行在屏幕中间浮出，平时不占行；
+-- 消息与命令行：Neovim 0.13 的 ui2 + tiny-cmdline。按 : 时命令行在屏幕中间浮出，平时不占行；
 -- :echo、:w 之类的普通消息显示在右下角的小窗里，几秒后消失。
 -- 命令的输出（:!ls、:ls、:marks、通知历史……）进可以翻页的窗口，看完按 q 关掉；
 -- 否则不到半屏的输出也会几秒后消失，来不及看。:messages（<leader>N）看消息历史。
@@ -193,12 +194,11 @@ local cmdline_titles = {
 }
 
 if use_ui2 then
+    vim.opt.messagesopt:append("timeout:3000")
     require("vim._core.ui2").enable({
         msg = {
-            target = "msg",
-            -- 按消息种类分流（种类名见 :h ui-messages）：外部命令的输出、列表类命令的结果。
-            targets = { shell_out = "pager", shell_err = "pager", list_cmd = "pager" },
-            msg = { timeout = 3000 },
+            -- 默认进右下角自动消失的 msg 窗；外部命令输出、列表类命令结果进可翻页的 pager（种类名见 :h ui-messages）。
+            targets = { default = "msg", shell_out = "pager", shell_err = "pager", list_cmd = "pager" },
         },
     })
     -- 把命令行从左下角挪到屏幕中上方的圆角浮窗里；搜索（/ ?）也一样。补全菜单跟着它走。
@@ -256,11 +256,11 @@ vim.ui.input = function(opts, on_confirm)
     local function cancel()
         finish(nil)
     end
-    vim.keymap.set({ "i", "n" }, "<CR>", confirm, { buffer = buf })
-    vim.keymap.set("n", "<Esc>", cancel, { buffer = buf })
-    vim.keymap.set("n", "q", cancel, { buffer = buf })
-    vim.keymap.set("i", "<C-c>", cancel, { buffer = buf })
-    api.nvim_create_autocmd("BufLeave", { buffer = buf, once = true, callback = cancel })
+    vim.keymap.set({ "i", "n" }, "<CR>", confirm, { buf = buf })
+    vim.keymap.set("n", "<Esc>", cancel, { buf = buf })
+    vim.keymap.set("n", "q", cancel, { buf = buf })
+    vim.keymap.set("i", "<C-c>", cancel, { buf = buf })
+    api.nvim_create_autocmd("BufLeave", { buf = buf, once = true, callback = cancel })
 end
 
 -- vim.ui.select（代码操作等）：第一次用到时交给 FZF-Lua。
@@ -338,7 +338,7 @@ function _G.StatusColumn()
     local lnum = vim.v.lnum
     local rel = vim.v.relnum
     local rnu = vim.wo[win].relativenumber
-    local fold = vim.fn.foldclosed(lnum) == lnum and "\u{f105}" or " "
+    local fold = vim.fn.foldclosed(lnum) == lnum and icons.fold_closed or " "
     local num = (rnu and rel ~= 0) and rel or lnum
 
     -- 零宽度诊断提示：报错 / 警告不单占符号列，直接把那一行的行号数字染成红 / 黄。

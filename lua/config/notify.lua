@@ -3,6 +3,7 @@
 -- 语言服务的加载进度是一张原地更新的卡片：带盲文点阵旋转动画（与启动页一脉相承）和八分格亚像素进度条。
 -- :Notifications（<leader>n）翻看历史。卡片的颜色（Notify*）在 ui.lua 的配色里。
 local api = vim.api
+local icons = require("config.shared").icons
 local group = api.nvim_create_augroup("ConfigNotify", { clear = true })
 
 local levels = vim.log.levels
@@ -21,11 +22,11 @@ local SPINNER = {
 local EIGHTHS = { "\u{258f}", "\u{258e}", "\u{258d}", "\u{258c}", "\u{258b}", "\u{258a}", "\u{2589}" }
 
 local notify_style = {
-    [levels.ERROR] = { icon = "\u{f057}", name = "Error", timeout = 6000 },
-    [levels.WARN] = { icon = "\u{f071}", name = "Warn", timeout = 4000 },
-    [levels.INFO] = { icon = "\u{f05a}", name = "Info", timeout = 3000 },
-    [levels.DEBUG] = { icon = "\u{f188}", name = "Info", timeout = 3000 },
-    [levels.TRACE] = { icon = "\u{f040}", name = "Info", timeout = 3000 },
+    [levels.ERROR] = { icon = icons.error, name = "Error", timeout = 6000 },
+    [levels.WARN] = { icon = icons.warn, name = "Warn", timeout = 4000 },
+    [levels.INFO] = { icon = icons.info, name = "Info", timeout = 3000 },
+    [levels.DEBUG] = { icon = icons.debug, name = "Info", timeout = 3000 },
+    [levels.TRACE] = { icon = icons.trace, name = "Info", timeout = 3000 },
     progress = { icon = SPINNER[1], name = "Info", timeout = 10000 },
 }
 local notify_ns = api.nvim_create_namespace("config.notify")
